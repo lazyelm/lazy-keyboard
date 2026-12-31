@@ -797,7 +797,6 @@ aims 1161
 ain't 166551
 aino 248
 ainsley 321
-aint 426
 air 100137
 airbag 311
 airbags 240
@@ -1114,7 +1113,6 @@ alonso 1523
 alonzo 891
 aloof 566
 alors 328
-alot 831
 aloud 1613
 aloysius 276
 alpaca 195
@@ -1938,7 +1936,6 @@ areas 9709
 aren't 178286
 arena 3763
 arenas 319
-arent 299
 arer 278
 arert 213
 ares 1383
@@ -3562,7 +3559,6 @@ begged 5786
 beggin 364
 begging 12730
 begin 43130
-begining 204
 beginner 1262
 beginners 564
 beginning 50069
@@ -6056,7 +6052,6 @@ canons 255
 canopy 1064
 cans 4962
 canst 398
-cant 3936
 cantaloupe 379
 canteen 2231
 canteens 237
@@ -8162,7 +8157,6 @@ commercially 276
 commercials 2438
 commie 911
 commies 676
-comming 269
 commissar 818
 commissary 495
 commission 9616
@@ -9171,7 +9165,6 @@ could 1111837
 could've 50000
 coulda 1026
 couldn't 233368
-couldnt 308
 coulson 1295
 coulter 451
 council 20941
@@ -9893,7 +9886,6 @@ cutting 15498
 cuttings 228
 cuttlefish 283
 cutty 284
-cuz 2909
 cuzco 193
 cv 723
 cvi 214
@@ -11183,7 +11175,6 @@ didi 1620
 didier 654
 didn't 1100643
 didnae 176
-didnt 1434
 dido 244
 didrt 300
 didst 413
@@ -11852,7 +11843,6 @@ doe 4361
 doer 433
 does 478174
 doesn't 471037
-doesnt 653
 dog 125769
 doge 293
 dogfight 206
@@ -11968,7 +11958,6 @@ donor 4586
 donors 1332
 donovan 3871
 dons 289
-dont 9523
 donut 1601
 donuts 1981
 doo 4732
@@ -12492,7 +12481,6 @@ dunlop 300
 dunn 1606
 dunne 551
 dunning 217
-dunno 7363
 dunphy 331
 dunston 230
 duo 1534
@@ -16820,7 +16808,6 @@ gilroy 499
 gilt 212
 gim 482
 gimbert 182
-gimme 9685
 gimmick 756
 gimmicks 280
 gimp 523
@@ -17246,7 +17233,6 @@ gourd 663
 gourmet 1311
 gout 703
 gov 303
-goverment 189
 govern 1460
 governance 311
 governed 885
@@ -18446,7 +18432,6 @@ havea 241
 havel 177
 haven't 258463
 havens 245
-havent 421
 haverford 221
 havers 368
 haves 176
@@ -18814,7 +18799,6 @@ hereditary 1090
 heredity 203
 hereford 259
 herein 275
-heres 163
 heresy 869
 heretic 852
 heretical 200
@@ -18864,7 +18848,6 @@ hertfordshire 161
 herto 354
 hertz 377
 herzog 271
-hes 1155
 hesitant 745
 hesitate 5398
 hesitated 982
@@ -19554,7 +19537,6 @@ howl 1874
 howled 187
 howling 5459
 howls 1579
-hows 371
 howser 185
 howto 213
 hoy 397
@@ -19925,7 +19907,6 @@ iconic 1116
 icons 572
 icu 1726
 icy 2228
-id 16835
 ida 2709
 idaho 1322
 ide 186
@@ -20043,7 +20024,6 @@ ilene 236
 iliad 170
 iljimae 206
 ilk 244
-ill 24763
 illegal 19658
 illegally 2591
 illegals 409
@@ -20077,7 +20057,6 @@ ilse 358
 ily 188
 ilya 716
 ilyich 239
-im 6553
 ima 572
 image 21669
 imagery 957
@@ -21303,7 +21282,6 @@ isles 1025
 ismael 311
 ismail 614
 isn't 429536
-isnt 597
 iso 218
 isobel 939
 isolate 2148
@@ -21370,7 +21348,6 @@ ivanova 260
 ivanovich 765
 ivanovna 421
 ivar 441
-ive 993
 iverson 223
 ives 683
 ivf 351
@@ -22634,7 +22611,6 @@ kin 4336
 kincaid 1233
 kinch 498
 kind 392242
-kinda 27662
 kindaichi 185
 kinder 982
 kindergarten 2917
@@ -23666,7 +23642,6 @@ lele 227
 lelouch 204
 lem 1195
 lemel 163
-lemme 1288
 lemming 177
 lemmings 260
 lemmy 296
@@ -24132,7 +24107,6 @@ lit 7794
 lita 297
 litany 184
 litchfield 244
-lite 311
 liter 939
 literacy 355
 literal 1294
@@ -24705,7 +24679,6 @@ lutheran 293
 luthor 2113
 luthorcorp 326
 lutz 802
-luv 846
 lux 1228
 luxan 189
 luxembourg 594
@@ -24758,7 +24731,6 @@ lz 313
 ma 114026
 ma'am 60000
 maa 208
-maam 321
 maar 164
 maari 220
 maarten 172
@@ -28357,7 +28329,6 @@ nissan 478
 nisse 169
 nit 282
 nita 487
-nite 261
 nitin 240
 nitrate 714
 nitrates 166
@@ -28866,7 +28837,6 @@ occupies 414
 occupy 2321
 occupying 809
 occur 5488
-occured 281
 occurred 9568
 occurrence 885
 occurrences 314
@@ -33589,7 +33559,6 @@ reals 336
 realtor 1089
 realtors 160
 realty 401
-realy 316
 ream 203
 reams 166
 reap 1411
@@ -36819,7 +36788,6 @@ separating 1492
 separation 3719
 separatist 383
 separatists 365
-seperate 166
 sepp 192
 seppuku 332
 sepsis 308
@@ -37242,7 +37210,6 @@ sherri 542
 sherry 3966
 sherwood 1196
 sheryl 616
-shes 655
 shetland 357
 shetty 382
 sheung 256
@@ -37479,7 +37446,6 @@ shoulda 1519
 shoulder 17198
 shoulders 9683
 shouldn't 117029
-shouldnt 167
 shout 13856
 shouted 3014
 shouting 35108
@@ -38740,7 +38706,6 @@ sorrowful 495
 sorrows 2417
 sorry 818019
 sort 117267
-sorta 1514
 sorted 4711
 sortie 185
 sorting 1580
@@ -41641,7 +41606,6 @@ that 10203742
 that's 2500000
 thataway 204
 thatcher 1918
-thats 3866
 thattaboy 173
 thatyou 481
 thaw 963
@@ -41706,7 +41670,6 @@ thereby 1145
 therefore 18733
 therein 632
 thereof 565
-theres 991
 theresa 3523
 therese 934
 thermal 1958
@@ -41733,7 +41696,6 @@ they'll 150000
 they're 700000
 they've 150000
 theyjust 179
-theyre 471
 theywere 161
 thi 850
 thiago 160
@@ -41783,7 +41745,6 @@ this 5739788
 thistle 300
 thither 235
 thls 235
-tho 330
 thom 615
 thomas 27442
 thompkins 175
@@ -41881,7 +41842,6 @@ throwing 19613
 thrown 16290
 throws 4988
 thrt 207
-thru 451
 thrush 337
 thrust 3288
 thruster 482
@@ -42245,7 +42205,6 @@ tomlin 252
 tommaso 439
 tommi 232
 tommie 332
-tommorow 177
 tommy 35690
 tomo 295
 tomoe 181
@@ -43850,7 +43809,6 @@ untidy 402
 untie 4306
 untied 710
 until 225171
-untill 388
 untimely 712
 unto 4877
 untold 700
@@ -43955,7 +43913,6 @@ upton 379
 uptown 1885
 upward 1110
 upwards 1473
-ur 628
 urals 164
 uranium 2091
 uranus 671
@@ -45075,7 +45032,6 @@ washroom 1198
 wasim 174
 wasjust 241
 wasn't 312240
-wasnt 309
 wasp 1249
 wasps 733
 wasrt 1358
@@ -45361,7 +45317,6 @@ wetlands 288
 wets 244
 wetter 384
 wetting 498
-weve 283
 wexler 691
 wgbh 581
 wh 4287
@@ -45393,7 +45348,6 @@ whatever 180082
 whateveryou 174
 whatevs 223
 whatnot 1432
-whats 2490
 whatsapp 214
 whatsit 216
 whatsoever 5721
@@ -45433,7 +45387,6 @@ whereby 518
 wherefore 517
 wherein 538
 whereof 169
-wheres 183
 whereupon 208
 wherever 21483
 wherewithal 170
@@ -45559,7 +45512,6 @@ whore 20444
 whorehouse 1174
 whores 5012
 whoring 642
-whos 308
 whose 49808
 whosoever 358
 whrt 178
@@ -45570,7 +45522,6 @@ whys 171
 whyte 168
 wi 1995
 wiccan 195
-wich 265
 wichita 696
 wick 1138
 wicked 9391
@@ -45915,7 +45866,6 @@ wondrous 1340
 wong 5276
 wonka 436
 wonky 358
-wont 3659
 wonton 169
 woo 11943
 wood 20570
@@ -46046,7 +45996,6 @@ would 1340070
 would've 50000
 woulda 742
 wouldn't 288422
-wouldnt 298
 wouldst 357
 wound 21144
 wounded 13763
@@ -46429,9 +46378,7 @@ you'd 300000
 you'll 500000
 you're 2000000
 you've 500000
-youd 178
 youjust 183
-youll 390
 youn 170
 young 194810
 youngblood 182
@@ -46441,7 +46388,6 @@ youngpo 178
 youngster 1246
 youngsters 2202
 your 4610945
-youre 1542
 yourface 198
 yourfather 516
 yourfriend 165
@@ -46460,7 +46406,6 @@ youthful 1550
 youths 855
 youto 220
 youtube 2445
-youve 382
 yow 544
 yowling 275
 yowls 290

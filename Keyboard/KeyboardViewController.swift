@@ -35,6 +35,18 @@ final class KeyboardViewController: UIInputViewController {
     // Dictation state
     private var startTimeout: Timer?
     private var pollTimer: Timer?
+    /// iOS keeps old keyboard instances alive after you switch keyboards or apps.
+    /// Only the one on screen may react to dictation, or a hidden one swallows the text.
+    private var onScreen = false
+    private var predictions: [String] = []
+    /// When this keyboard last changed the text itself.
+    private var lastOwnEdit = Date.distantPast
+    /// Newest suggestion request, readable from the worker queue so stale
+    /// requests are skipped instead of queuing up behind fast typing.
+    private let newestRequest = RequestCounter()
+    /// Spell checker used only on the worker queue.
+    private let backgroundChecker = UITextChecker()
+    private weak var tunedWindow: UIWindow?
     private var observers: [NSObjectProtocol] = []
 
     private let barHeight: CGFloat = 42
@@ -97,6 +109,7 @@ final class KeyboardViewController: UIInputViewController {
         rebuildKeys()
         syncWordFromContext()
         updateAutoShift()
+        onScreen = true
         syncDictation()
         // Cross-process notifications can be missed while suspended, so also poll.
         pollTimer?.invalidate()
@@ -105,8 +118,32 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        releaseEdgeTouches()
+        haptic.prepare()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        releaseEdgeTouches()
+    }
+
+    /// iOS holds back touches near the screen edges until it knows they are not
+    /// a system swipe, which makes the outer keys (q, a, p, l, shift) lag or
+    /// miss quick taps. Ask for those touches immediately.
+    private func releaseEdgeTouches() {
+        guard let window = view.window, window !== tunedWindow else { return }
+        tunedWindow = window
+        window.gestureRecognizers?.forEach {
+            $0.delaysTouchesBegan = false
+            $0.cancelsTouchesInView = false
+        }
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        onScreen = false
         pollTimer?.invalidate()
         pollTimer = nil
     }
@@ -118,6 +155,9 @@ final class KeyboardViewController: UIInputViewController {
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        // iOS also reports our own keystrokes here, a moment late. Re-reading the
+        // text then can see a stale copy and lose track of the word being typed.
+        guard Date().timeIntervalSince(lastOwnEdit) > 0.4 else { return }
         syncWordFromContext()
         updateAutoShift()
         keyboardView.returnTitle = returnTitle
@@ -167,6 +207,10 @@ final class KeyboardViewController: UIInputViewController {
             guard let url = Bundle.main.url(forResource: "words", withExtension: "txt"),
                   let lexicon = Lexicon(contentsOf: url) else { return }
             let corrector = Autocorrector(lexicon: lexicon)
+            if let pairs = Bundle.main.url(forResource: "bigrams", withExtension: "bin"),
+               let data = try? Data(contentsOf: pairs) {
+                corrector.bigrams = BigramModel(data: data, wordCount: lexicon.words.count)
+            }
             DispatchQueue.main.async {
                 self?.lexicon = lexicon
                 self?.corrector = corrector
@@ -276,9 +320,11 @@ final class KeyboardViewController: UIInputViewController {
         guard !currentWord.isEmpty, autocorrectAllowed else { return }
         var evaluated = pendingWord == currentWord ? pending : nil
         if evaluated == nil {
-            evaluated = corrector?.evaluate(typed: currentWord, touches: currentTouches, geometry: geometry)
+            let before = previousWords()
+            evaluated = corrector?.evaluate(typed: currentWord, touches: currentTouches, geometry: geometry,
+                                            previous: before.previous, twoBack: before.twoBack)
         }
-        guard let result = evaluated, let fix = autocorrectTarget(result, for: currentWord) else { return }
+        guard let result = evaluated, let fix = autocorrectTarget(result, for: currentWord, committing: true) else { return }
         let before = textDocumentProxy.documentContextBeforeInput ?? ""
         guard before.hasSuffix(currentWord) else { return }
         for _ in 0..<currentWord.count { textDocumentProxy.deleteBackward() }
@@ -286,15 +332,61 @@ final class KeyboardViewController: UIInputViewController {
         lastAutocorrect = (currentWord, fix)
     }
 
-    private func autocorrectTarget(_ result: CorrectionResult, for word: String) -> String? {
-        guard autocorrectAllowed, let fix = result.autocorrect, fix != word else { return nil }
+    private func autocorrectTarget(_ result: CorrectionResult, for word: String, committing: Bool = false) -> String? {
+        guard autocorrectAllowed else { return nil }
         let lower = word.lowercased()
         if learnedWords.contains(lower) { return nil }
-        // Changing only case or adding an apostrophe ("im" -> "I'm") is always safe;
-        // otherwise leave alone words the system dictionary knows (names, slang).
-        let plain = fix.lowercased().replacingOccurrences(of: "'", with: "")
-        if plain != lower, word.count > 2, systemKnows(word) { return nil }
-        return fix
+        if let fix = result.autocorrect, fix != word {
+            // Our dictionary has the word and the touches still point elsewhere.
+            if result.typedIsKnown { return fix }
+            // Changing only case or adding an apostrophe ("im" -> "I'm") is always safe;
+            // otherwise leave alone words the system dictionary knows (names, slang).
+            let plain = fix.lowercased().replacingOccurrences(of: "'", with: "")
+            if plain != lower, word.count > 2, systemKnows(word) { return nil }
+            return fix
+        }
+        // Second opinion from the system spell checker for what our engine let
+        // through. Only when the word is finished: it is too slow for every key.
+        guard committing, word.count >= 3, !systemKnows(word) else { return nil }
+        if result.typedIsKnown { return result.alternative }
+        return word.count >= 4 ? systemGuess(word) : nil
+    }
+
+    /// The system spell checker's best guess, for typos too mangled for our engine.
+    private func systemGuess(_ word: String) -> String? {
+        let range = NSRange(location: 0, length: word.utf16.count)
+        guard let guess = textChecker.guesses(forWordRange: range, in: word, language: "en_US")?.first,
+              guess != word, !guess.isEmpty,
+              guess.allSatisfy({ $0.isLetter || $0 == "'" || $0 == " " }) else { return nil }
+        return guess
+    }
+
+    /// The two words before the one being typed. `Autocorrector.sentenceStart`
+    /// marks the start of a sentence; nil means unknown (after a comma, a number...).
+    private func previousWords() -> (previous: String?, twoBack: String?) {
+        var before = Substring(textDocumentProxy.documentContextBeforeInput ?? "")
+        if !currentWord.isEmpty, before.hasSuffix(currentWord) { before = before.dropLast(currentWord.count) }
+        var found: [String?] = []
+        for _ in 0..<2 {
+            if before.isEmpty { found.append(Autocorrector.sentenceStart); break }
+            guard before.last == " " || before.last == "\n" else { found.append(nil); break }
+            let newline = before.last == "\n"
+            while let last = before.last, last == " " || last == "\n" { before = before.dropLast() }
+            guard let end = before.last, !newline, !".!?".contains(end) else {
+                found.append(Autocorrector.sentenceStart)
+                break
+            }
+            var word = ""
+            while let last = before.last, last.isLetter || last == "'" || last == "\u{2019}" {
+                word.insert(last == "\u{2019}" ? "'" : last, at: word.startIndex)
+                before = before.dropLast()
+            }
+            guard !word.isEmpty else { found.append(nil); break }
+            found.append(word)
+            // The loop continues only across a single plain space.
+            guard before.last == " " || before.isEmpty else { break }
+        }
+        return (found.first ?? nil, found.count > 1 ? found[1] : nil)
     }
 
     private func systemKnows(_ word: String) -> Bool {
@@ -335,6 +427,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func afterEdit() {
+        lastOwnEdit = Date()
         updateAutoShift()
         refreshSuggestions()
     }
@@ -380,24 +473,45 @@ final class KeyboardViewController: UIInputViewController {
     private func refreshSuggestions() {
         generation += 1
         let gen = generation
+        newestRequest.value = gen
         let word = currentWord
         if settings.smartTouch, page == .letters {
             keyboardView.letterPriors = lexicon?.nextLetterPriors(prefix: word) ?? [:]
         } else {
             keyboardView.letterPriors = [:]
         }
+        keyboardView.midWord = !word.isEmpty
+        let before = previousWords()
         guard let corrector, !word.isEmpty else {
             pending = nil
             pendingWord = ""
+            // Nothing typed yet: offer the words that usually come next.
+            predictions = (settings.autocorrect ? corrector?.predictions(after: before.previous, twoBack: before.twoBack) : nil) ?? []
             renderBar()
             return
         }
         let touches = currentTouches
         let geo = self.geometry
+        let newest = newestRequest
+        let checker = backgroundChecker
         workQueue.async { [weak self] in
-            let result = corrector.evaluate(typed: word, touches: touches, geometry: geo)
+            // Typing has moved on: skip this one.
+            guard newest.value == gen else { return }
+            let result = corrector.evaluate(typed: word, touches: touches, geometry: geo,
+                                            previous: before.previous, twoBack: before.twoBack)
+            // Ask the system spell checker here, off the main thread.
+            var known: Bool?
+            if word.count >= 3, result.autocorrect != nil, !result.typedIsKnown {
+                let range = NSRange(location: 0, length: word.utf16.count)
+                known = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0,
+                                                      wrap: false, language: "en_US").location == NSNotFound
+            }
             DispatchQueue.main.async {
                 guard let self, gen == self.generation else { return }
+                if let known {
+                    if self.systemKnownCache.count > 200 { self.systemKnownCache.removeAll() }
+                    self.systemKnownCache[word] = known
+                }
                 self.pending = result
                 self.pendingWord = word
                 self.renderBar()
@@ -407,7 +521,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func renderBar() {
         guard let result = pending, pendingWord == currentWord, !currentWord.isEmpty else {
-            suggestionBar.items = []
+            suggestionBar.items = currentWord.isEmpty ? predictions.map { SuggestionBar.Item(text: $0) } : []
             return
         }
         var items: [SuggestionBar.Item] = []
@@ -471,7 +585,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func syncDictation() {
-        guard hasFullAccess else { return }
+        guard hasFullAccess, onScreen, view.window != nil else { return }
         let status = DictationBridge.status
         if status.sessionAlive {
             switch status.state {
@@ -587,7 +701,16 @@ extension KeyboardViewController: KeyboardViewDelegate {
 
 extension KeyboardViewController: SuggestionBarDelegate {
     func suggestionBar(_ bar: SuggestionBar, didSelect item: SuggestionBar.Item) {
-        guard !currentWord.isEmpty else { return }
+        guard !currentWord.isEmpty else {
+            // A next-word prediction: nothing to replace, just type it.
+            guard !item.text.isEmpty else { return }
+            let word = shift != .off ? item.text.prefix(1).uppercased() + item.text.dropFirst() : item.text
+            textDocumentProxy.insertText(word + " ")
+            lastAutocorrect = nil
+            resetWord()
+            afterEdit()
+            return
+        }
         let before = textDocumentProxy.documentContextBeforeInput ?? ""
         switch item.kind {
         case .literal:
@@ -601,5 +724,16 @@ extension KeyboardViewController: SuggestionBarDelegate {
         lastAutocorrect = nil
         resetWord()
         afterEdit()
+    }
+}
+
+/// A number that can be read from any thread.
+final class RequestCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored = 0
+
+    var value: Int {
+        get { lock.lock(); defer { lock.unlock() }; return stored }
+        set { lock.lock(); stored = newValue; lock.unlock() }
     }
 }

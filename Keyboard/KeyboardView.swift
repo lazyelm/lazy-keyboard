@@ -166,6 +166,8 @@ final class KeyboardView: UIView {
     weak var delegate: KeyboardViewDelegate?
     var resolver = TouchResolver()
     var letterPriors: [Character: Double] = [:]
+    /// A word is in progress, so digits and symbols need a deliberate hit.
+    var midWord = false
 
     var shiftState: ShiftState = .off {
         didSet { if shiftState != oldValue { configureCells() } }
@@ -243,7 +245,7 @@ final class KeyboardView: UIView {
             for id in Array(tracks.keys) { commitIfTypable(id) }
 
             let p = touch.location(in: self)
-            guard let index = resolver.resolve(point: p, frames: frames, priors: letterPriors),
+            guard let index = resolver.resolve(point: p, frames: frames, priors: letterPriors, midWord: midWord),
                   index < cells.count else { continue }
             let id = ObjectIdentifier(touch)
             tracks[id] = Track(index: index, start: p, last: p)
@@ -294,7 +296,7 @@ final class KeyboardView: UIView {
                     }
                 }
             case .character:
-                if let index = resolver.resolve(point: p, frames: frames, priors: letterPriors),
+                if let index = resolver.resolve(point: p, frames: frames, priors: letterPriors, midWord: midWord),
                    index != track.index, index < cells.count, frames[index].key.character != nil {
                     cells[track.index].isPressed = false
                     cells[index].isPressed = true
@@ -330,7 +332,20 @@ final class KeyboardView: UIView {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for touch in touches { finish(ObjectIdentifier(touch)) }
+        for touch in touches {
+            let id = ObjectIdentifier(touch)
+            // iOS cancels touches near the screen edges when it suspects a system
+            // swipe. A finger that barely moved was a tap: keep the letter.
+            if let track = tracks[id], !track.committed, !track.cursorMode, !track.showingAlternates,
+               track.index < frames.count,
+               abs(track.last.x - track.start.x) < 12, abs(track.last.y - track.start.y) < 12 {
+                switch frames[track.index].key.kind {
+                case .character, .space: commit(id, at: track.last)
+                default: break
+                }
+            }
+            finish(id)
+        }
     }
 
     private func commitIfTypable(_ id: ObjectIdentifier) {

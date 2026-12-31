@@ -67,7 +67,10 @@ public final class Lexicon: @unchecked Sendable {
     }
 
     public func index(of word: String) -> Int? {
-        let key = Array(word.lowercased().utf8)
+        index(ofBytes: Array(word.lowercased().utf8))
+    }
+
+    public func index(ofBytes key: [UInt8]) -> Int? {
         let i = lowerBound(key)
         return i < words.count && words[i] == key ? i : nil
     }
@@ -111,11 +114,13 @@ public final class Lexicon: @unchecked Sendable {
     public func nextLetterPriors(prefix: String) -> [Character: Double] {
         let key = Array(prefix.lowercased().utf8)
         if key.isEmpty { return startPriors }
-        return Lexicon.priors(words: words, counts: counts, range: prefixRange(key), offset: key.count)
+        // Thin evidence (a rare or mistyped prefix) is flattened towards "no opinion".
+        return Lexicon.priors(words: words, counts: counts, range: prefixRange(key), offset: key.count,
+                              smoothing: total * 2e-6)
     }
 
     private static func priors(words: [[UInt8]], counts: [Double], range: Range<Int>,
-                               offset: Int) -> [Character: Double] {
+                               offset: Int, smoothing: Double = 0) -> [Character: Double] {
         var sums = [Double](repeating: 0, count: 26)
         var sum = 0.0
         for i in range where words[i].count > offset {
@@ -127,7 +132,7 @@ public final class Lexicon: @unchecked Sendable {
         guard sum > 0 else { return [:] }
         var result: [Character: Double] = [:]
         for k in 0..<26 {
-            result[Character(UnicodeScalar(UInt8(97 + k)))] = sums[k] / sum
+            result[Character(UnicodeScalar(UInt8(97 + k)))] = (sums[k] + smoothing / 26) / (sum + smoothing)
         }
         return result
     }

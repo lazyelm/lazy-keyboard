@@ -99,7 +99,11 @@ final class DictationService: ObservableObject {
             do {
                 let text = try await TranscriptionPipeline.run(samples)
                 lastTranscript = text
-                if !text.isEmpty { DictationBridge.publish(result: text) }
+                // Say so rather than silently inserting nothing.
+                guard !text.isEmpty else {
+                    throw DictationError.message("Didn't catch any speech")
+                }
+                DictationBridge.publish(result: text)
                 setState(.idle)
                 DictationBridge.post(.result)
             } catch {

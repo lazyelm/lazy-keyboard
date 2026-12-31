@@ -15,6 +15,14 @@ NEGATIONS = [
     "hasn", "haven", "hadn", "weren", "ain", "mustn", "needn",
 ]
 FRAGMENTS = ["ll", "ve", "re"]
+# Real words that happen to look like a contraction without its apostrophe.
+KEEP_BARE = {"its", "well", "were", "hell", "shell", "lets", "wed", "won", "she'd"}
+MISSPELLINGS = [
+    "alot", "wich", "seperate", "tommorow", "ur", "definately", "recieve", "untill",
+    "occured", "wierd", "thier", "beleive", "freind", "truely", "arguement", "goverment",
+    "begining", "tomorow", "writting", "comming", "realy", "probly", "prolly", "cuz",
+    "tho", "thru", "nite", "lite", "luv", "plz", "kinda", "sorta", "dunno", "lemme", "gimme",
+]
 CONTRACTIONS = {
     "i'm": 3500000, "i'll": 1200000, "i've": 900000, "i'd": 600000,
     "you're": 2000000, "you'll": 500000, "you've": 500000, "you'd": 300000,
@@ -52,6 +60,14 @@ def main(out_path: str) -> None:
     words["don"] = 20000
     for word, count in CONTRACTIONS.items():
         words[word] = count
+    # Subtitles are full of apostrophe-less contractions ("dont", "im", "thats").
+    # Drop each one that is much rarer than its proper form so it gets corrected.
+    for word in [w for w in words if "'" in w]:
+        bare = word.replace("'", "")
+        if bare in words and bare not in KEEP_BARE and words[bare] * 5 < words[word]:
+            del words[bare]
+    for junk in MISSPELLINGS:
+        words.pop(junk, None)
     ordered = sorted(words.items(), key=lambda kv: kv[0].encode("utf-8"))
     with open(out_path, "w", encoding="utf-8", newline="\n") as f:
         for word, count in ordered:

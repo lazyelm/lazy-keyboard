@@ -110,6 +110,106 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(result.autocorrect, "ten")
     }
 
+    func testFatFingerErrors() {
+        let corrector = Autocorrector(lexicon: lexicon)
+        let geometry = KeyGeometry(frames: frames)
+        func fix(_ s: String) -> String? {
+            corrector.evaluate(typed: s, touches: [], geometry: geometry).autocorrect
+        }
+        // Missing space, and a space-bar miss that typed "n" instead.
+        XCTAssertEqual(fix("thequick"), "the quick")
+        XCTAssertEqual(fix("thenquick"), "the quick")
+        // A stray tap on the key next door.
+        XCTAssertEqual(fix("worlkd"), "world")
+        // Two wrong neighbours in one word.
+        XCTAssertEqual(fix("qyick"), "quick")
+        XCTAssertEqual(fix("thwre"), "there")
+    }
+
+    func testRealWordIsReplacedOnlyWhenTheTouchSaysSo() {
+        let corrector = Autocorrector(lexicon: lexicon)
+        let geometry = KeyGeometry(frames: frames)
+        let n = frames.first { $0.key.character == "n" }!
+        // "tea" typed dead centre stays "tea".
+        XCTAssertNil(corrector.evaluate(typed: "tea", touches: [], geometry: geometry).autocorrect)
+        // "thab" with the last tap on the b/n border reads as the far more common "than".
+        let border = CGPoint(x: n.frame.minX - 1, y: n.frame.midY)
+        let touches: [CGPoint?] = [center("t"), center("h"), center("a"), border]
+        XCTAssertEqual(corrector.evaluate(typed: "thab", touches: touches, geometry: geometry).autocorrect, "than")
+    }
+
+    func testDigitsNeedADeliberateHitMidWord() {
+        let rows = LayoutEngine.rows(layout: .qwerty, page: .letters, numberRow: true,
+                                     showGlobe: false, showMic: true)
+        let f = LayoutEngine.frames(rows: rows, in: CGSize(width: 400, height: 250))
+        let resolver = TouchResolver()
+        let five = f.first { $0.key.character == "5" }!
+        let t = f.first { $0.key.character == "t" }!
+        let priors: [Character: Double] = ["t": 0.6, "r": 0.2, "y": 0.2]
+        // Top edge of "t": the upward shift alone must not produce a "5".
+        let edge = CGPoint(x: t.frame.midX, y: t.frame.minY + 1)
+        XCTAssertEqual(f[resolver.resolve(point: edge, frames: f, priors: priors, midWord: true)!].key.character, "t")
+        // Bottom of the "5" key mid-word is still most likely the letter below.
+        let low = CGPoint(x: five.frame.midX, y: five.frame.maxY - 3)
+        XCTAssertEqual(f[resolver.resolve(point: low, frames: f, priors: priors, midWord: true)!].key.character, "t")
+        // A clear hit on the digit always works.
+        let clear = CGPoint(x: five.frame.midX, y: five.frame.midY - 4)
+        XCTAssertEqual(f[resolver.resolve(point: clear, frames: f, priors: priors, midWord: true)!].key.character, "5")
+    }
+
+    func testPreviousWordChangesTheCorrection() {
+        let corrector = Autocorrector(lexicon: lexicon)
+        let geometry = KeyGeometry(frames: frames)
+        func index(_ w: String) -> Int { lexicon.index(of: w)! }
+        corrector.bigrams = BigramModel(pairs: [
+            (index("you"), index("saw"), 900), (index("you"), index("work"), 100),
+            (index("i"), index("was"), 1000),
+            (index("hello"), index("world"), 500),
+        ], triples: [
+            (index("i"), index("was"), index("there"), 50), (index("i"), index("was"), index("ten"), 20),
+            (index("i"), index("was"), index("quick"), 5),
+        ])
+        XCTAssertEqual(corrector.predictions(after: "was", twoBack: "i"), ["there", "ten", "quick"])
+        // "tes" is nearest to "tea"; two words of context make it "ten".
+        let noContext = corrector.evaluate(typed: "tes", touches: [], geometry: geometry).autocorrect
+        let inContext = corrector.evaluate(typed: "tes", touches: [], geometry: geometry,
+                                           previous: "was", twoBack: "i").autocorrect
+        XCTAssertEqual(noContext, "tea")
+        XCTAssertEqual(inContext, "ten")
+        func fix(_ s: String, after previous: String?) -> String? {
+            corrector.evaluate(typed: s, touches: [], geometry: geometry, previous: previous).autocorrect
+        }
+        XCTAssertEqual(fix("wirld", after: "hello"), "world")
+        // A real word typed dead centre is kept without context...
+        XCTAssertNil(fix("ten", after: nil))
+        // ...and an unknown previous word changes nothing.
+        XCTAssertNil(fix("was", after: "quick"))
+        XCTAssertEqual(corrector.predictions(after: "you"), ["saw", "work"])
+        XCTAssertEqual(corrector.predictions(after: "zzz"), [])
+    }
+
+    func testBigramTableRoundTrip() {
+        // Header "LKB2", 20 words, 2 pairs: (1 -> 2) and (1 -> 3), 1 triple: (4, 1 -> 3).
+        var bytes: [UInt8] = [76, 75, 66, 50, 20, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0]
+        bytes += [2, 0, 1, 0, 3, 0, 1, 0]
+        bytes += [80, 72]
+        bytes += [1, 0, 4, 0]
+        bytes += [3, 0]
+        bytes += [40]
+        let model = BigramModel(data: Data(bytes), wordCount: 20)
+        XCTAssertNotNil(model)
+        XCTAssertTrue(model!.knows(previous: 1))
+        XCTAssertFalse(model!.knows(previous: 2))
+        XCTAssertGreaterThan(model!.probability(previous: 1, next: 2), model!.probability(previous: 1, next: 3))
+        XCTAssertEqual(model!.successors(of: 1, limit: 3), [2, 3])
+        let context = model!.tripleContext(twoBack: 4, previous: 1)
+        XCTAssertNotNil(context)
+        XCTAssertEqual(model!.probability(context!, next: 3), 1, accuracy: 0.0001)
+        XCTAssertEqual(model!.probability(context!, next: 2), 0)
+        XCTAssertNil(model!.tripleContext(twoBack: 1, previous: 4))
+        XCTAssertNil(BigramModel(data: Data(bytes), wordCount: 21))
+    }
+
     func testSuggestionsIncludeCompletions() {
         let corrector = Autocorrector(lexicon: lexicon)
         let result = corrector.evaluate(typed: "wor", touches: [], geometry: KeyGeometry(frames: frames))
