@@ -6,9 +6,11 @@ enum KeyHeight: String, CaseIterable, Codable {
     var displayName: String { rawValue.capitalized }
     var points: CGFloat {
         switch self {
-        case .compact: return 44
-        case .normal: return 50
-        case .tall: return 57
+        // Normal matches the row spacing of the iPhone's own keyboard, so thumbs
+        // trained on it land on the same rows here.
+        case .compact: return 48
+        case .normal: return 54
+        case .tall: return 60
         }
     }
 }

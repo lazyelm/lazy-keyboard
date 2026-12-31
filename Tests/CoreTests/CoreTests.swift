@@ -152,6 +152,9 @@ final class CoreTests: XCTestCase {
         // Bottom of the "5" key mid-word is still most likely the letter below.
         let low = CGPoint(x: five.frame.midX, y: five.frame.maxY - 3)
         XCTAssertEqual(f[resolver.resolve(point: low, frames: f, priors: priors, midWord: true)!].key.character, "t")
+        // So is the very bottom of it at the start of a word.
+        let start = CGPoint(x: five.frame.midX, y: five.frame.maxY - 5)
+        XCTAssertEqual(f[resolver.resolve(point: start, frames: f, priors: [:], midWord: false)!].key.character, "t")
         // A clear hit on the digit always works.
         let clear = CGPoint(x: five.frame.midX, y: five.frame.midY - 4)
         XCTAssertEqual(f[resolver.resolve(point: clear, frames: f, priors: priors, midWord: true)!].key.character, "5")

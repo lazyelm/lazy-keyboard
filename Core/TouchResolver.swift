@@ -11,8 +11,13 @@ public struct TouchResolver: Sendable {
     /// Half-size of the protected core, as a fraction of the key.
     public var coreX: CGFloat = 0.28
     public var coreY: CGFloat = 0.34
-    /// Thumbs land low: shift touches up by this fraction of a key height.
-    public var verticalBias: CGFloat = 0.06
+    /// Shifts touches up by this fraction of a key height. Off: real typing on
+    /// this keyboard showed touches landing high, not low.
+    public var verticalBias: CGFloat = 0
+    /// How far down a digit key a touch may land and still type the digit; lower
+    /// than this it types the letter underneath. Stricter while a word is being typed.
+    public var digitDepth: CGFloat = 0.75
+    public var digitDepthMidWord: CGFloat = 0.45
     /// Share of the "." key, from its left edge, that types a space.
     public var spaceReach: CGFloat = 0.5
     /// Share of the letter beside delete, from its right edge, that deletes.
@@ -28,6 +33,18 @@ public struct TouchResolver: Sendable {
         guard let hit = nearest(point, frames) else { return nil }
         if let neighbour = favoured(over: hit, at: point, frames: frames, priors: priors) { return neighbour }
         guard frames[hit].key.character != nil else { return hit }
+
+        // Reaching for the top letter row and landing on the number row is far
+        // more common than wanting a digit from the bottom of its key.
+        if TouchResolver.isDigit(frames[hit].key) {
+            let f = frames[hit].frame
+            let depth = (point.y - f.minY) / f.height
+            if depth > (midWord ? digitDepthMidWord : digitDepth),
+               let below = nearest(CGPoint(x: point.x, y: f.maxY + 1), frames),
+               TouchResolver.isLetter(frames[below].key) {
+                return below
+            }
+        }
 
         var p = point
         p.y -= verticalBias * frames[hit].frame.height
@@ -89,6 +106,11 @@ public struct TouchResolver: Sendable {
             return p.x > f.frame.maxX - reach * f.frame.width ? hit + 1 : nil
         }
         return nil
+    }
+
+    private static func isDigit(_ key: Key) -> Bool {
+        guard let s = key.character, s.count == 1, let c = s.first else { return false }
+        return c.isNumber
     }
 
     private static func isLetter(_ key: Key) -> Bool {
