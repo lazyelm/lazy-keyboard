@@ -33,7 +33,7 @@ def main(repo: str, version: str, ipa: str, out: str) -> None:
                     }
                 ],
                 "appPermissions": {
-                    "entitlements": [],
+                    "entitlements": ["com.apple.security.application-groups"],
                     "privacy": {
                         "NSMicrophoneUsageDescription": "Records your voice only while you dictate.",
                         "NSSpeechRecognitionUsageDescription": "Optional on-device transcription.",
