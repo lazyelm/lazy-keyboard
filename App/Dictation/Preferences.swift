@@ -2,13 +2,13 @@ import Foundation
 import Security
 
 enum TranscriptionEngine: String, CaseIterable, Identifiable {
-    case apple, whisper, api
+    case apple, local, api
 
     var id: String { rawValue }
     var displayName: String {
         switch self {
         case .apple: return "Apple on-device"
-        case .whisper: return "Whisper (local model)"
+        case .local: return "Local model"
         case .api: return "Your API key"
         }
     }
@@ -30,7 +30,7 @@ enum CleanupMode: String, CaseIterable, Identifiable {
 /// Dictation preferences live in the app only: the keyboard never sees API keys.
 enum Prefs {
     static let engine = "engine"
-    static let whisperModel = "whisperModel"
+    static let localModel = "localModel"
     static let language = "language"
     static let apiBaseURL = "apiBaseURL"
     static let apiModel = "apiModel"
@@ -42,18 +42,8 @@ enum Prefs {
 
     static let defaultAPIBaseURL = "https://api.openai.com/v1"
     static let defaultAPIModel = "gpt-4o-mini-transcribe"
-    static let defaultWhisperModel = "openai_whisper-base.en"
     static let defaultClaudeModel = "claude-opus-5-6"
     static let defaultChatModel = "gpt-4o-mini"
-
-    static let whisperModels: [(id: String, label: String)] = [
-        ("openai_whisper-tiny.en", "Tiny (English) · ~75 MB · fastest"),
-        ("openai_whisper-base.en", "Base (English) · ~145 MB"),
-        ("openai_whisper-small.en", "Small (English) · ~480 MB · accurate"),
-        ("openai_whisper-base", "Base (multilingual) · ~145 MB"),
-        ("openai_whisper-small", "Small (multilingual) · ~480 MB"),
-        ("openai_whisper-large-v3-v20240930_turbo_632MB", "Large v3 Turbo · ~630 MB · best"),
-    ]
 
     private static var defaults: UserDefaults { .standard }
 

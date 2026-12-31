@@ -56,6 +56,9 @@ jobs:
           APP=build/Build/Products/Release-iphoneos/LazyKeyboard.app
           # Ad-hoc signature that carries the entitlements, so sideloading tools
           # know to provision the shared App Group when they re-sign.
+          for f in "$APP"/Frameworks/*.framework; do
+            if [ -e "$f" ]; then codesign --force --sign - "$f"; fi
+          done
           codesign --force --sign - --entitlements Keyboard/Keyboard.entitlements "$APP/PlugIns/LazyKeyboardExtension.appex"
           codesign --force --sign - --entitlements App/LazyKeyboard.entitlements "$APP"
           mkdir Payload

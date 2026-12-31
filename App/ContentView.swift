@@ -7,7 +7,7 @@ struct ContentView: View {
 
     @AppStorage(Prefs.engine) private var engine = TranscriptionEngine.apple.rawValue
     @AppStorage(Prefs.language) private var language = "en"
-    @AppStorage(Prefs.whisperModel) private var whisperModel = Prefs.defaultWhisperModel
+    @AppStorage(Prefs.localModel) private var localModel = ModelCatalog.defaultID
     @AppStorage(Prefs.apiBaseURL) private var apiBaseURL = Prefs.defaultAPIBaseURL
     @AppStorage(Prefs.apiModel) private var apiModel = Prefs.defaultAPIModel
     @AppStorage(Prefs.cleanupMode) private var cleanupMode = CleanupMode.off.rawValue
@@ -15,9 +15,6 @@ struct ContentView: View {
     @AppStorage(Prefs.cleanupBaseURL) private var cleanupBaseURL = Prefs.defaultAPIBaseURL
     @AppStorage(Prefs.cleanupChatModel) private var cleanupChatModel = Prefs.defaultChatModel
     @AppStorage(Prefs.keepAliveMinutes) private var keepAlive = -1.0
-
-    @State private var whisperStatus = ""
-    @State private var whisperBusy = false
 
     var body: some View {
         NavigationStack {
@@ -152,21 +149,11 @@ struct ContentView: View {
             switch TranscriptionEngine(rawValue: engine) ?? .apple {
             case .apple:
                 EmptyView()
-            case .whisper:
-                Picker("Model", selection: $whisperModel) {
-                    ForEach(Prefs.whisperModels, id: \.id) { Text($0.label).tag($0.id) }
-                }
-                Button {
-                    prepareWhisper()
+            case .local:
+                NavigationLink {
+                    ModelPickerView()
                 } label: {
-                    HStack {
-                        Text("Download & load model")
-                        if whisperBusy { Spacer(); ProgressView() }
-                    }
-                }
-                .disabled(whisperBusy)
-                if !whisperStatus.isEmpty {
-                    Text(whisperStatus).font(.footnote).foregroundStyle(.secondary)
+                    LabeledContent("Model", value: ModelCatalog.model(localModel)?.name ?? "Choose…")
                 }
             case .api:
                 TextField("Base URL", text: $apiBaseURL)
@@ -187,7 +174,7 @@ struct ContentView: View {
         } footer: {
             switch TranscriptionEngine(rawValue: engine) ?? .apple {
             case .apple: Text("Runs on this iPhone with Apple's recognizer. Nothing to download.")
-            case .whisper: Text("Runs on this iPhone. The model downloads once from Hugging Face, then works offline.")
+            case .local: Text("Runs on this iPhone. Pick from Parakeet and Whisper models; each downloads once, then works offline.")
             case .api: Text("Audio is sent to the server above using your key. Works with any OpenAI-compatible /audio/transcriptions endpoint.")
             }
         }
@@ -220,21 +207,6 @@ struct ContentView: View {
             Text("Polish")
         } footer: {
             Text("Optional. Sends the transcript (text only) to a language model to fix punctuation and remove filler words and false starts.")
-        }
-    }
-
-    private func prepareWhisper() {
-        whisperBusy = true
-        whisperStatus = "Downloading and preparing… the first run can take a few minutes. Keep the app open."
-        let model = whisperModel
-        Task {
-            do {
-                try await WhisperEngine.shared.load(model)
-                whisperStatus = "Ready."
-            } catch {
-                whisperStatus = "Failed: \(error.localizedDescription)"
-            }
-            whisperBusy = false
         }
     }
 }

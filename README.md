@@ -21,7 +21,9 @@ dictation that uses the speech model you choose.
 **Dictation** (mic key)
 
 - Apple on-device recognition (nothing to download).
-- Local Whisper models through WhisperKit (download once, then offline).
+- Local models, chosen from an in-app catalog sorted by quality, size or speed:
+  NVIDIA Parakeet (through FluidAudio) and OpenAI Whisper (through WhisperKit).
+  Each downloads once, then works offline.
 - Your own API key against any OpenAI-compatible `/audio/transcriptions`
   endpoint (OpenAI, Groq, a self-hosted server).
 - Optional polish pass through Claude or an OpenAI-compatible chat model.

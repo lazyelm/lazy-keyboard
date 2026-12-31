@@ -11,9 +11,9 @@ enum TranscriptionPipeline {
         switch Prefs.currentEngine {
         case .apple:
             text = try await AppleSpeech.transcribe(samples, language: language)
-        case .whisper:
-            let model = Prefs.string(Prefs.whisperModel, default: Prefs.defaultWhisperModel)
-            text = try await WhisperEngine.shared.transcribe(samples, model: model, language: language)
+        case .local:
+            let model = Prefs.string(Prefs.localModel, default: ModelCatalog.defaultID)
+            text = try await LocalEngine.transcribe(samples, id: model, language: language)
         case .api:
             text = try await OpenAICompatible.transcribe(samples, language: language)
         }

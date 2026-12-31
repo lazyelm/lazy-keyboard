@@ -42,12 +42,12 @@ final class DictationService: ObservableObject {
             })
         }
         // iOS kills background apps that hold a lot of memory. When it warns us,
-        // drop the Whisper model (hundreds of MB) rather than lose the session.
+        // drop the loaded speech model (hundreds of MB) rather than lose the session.
         observers.append(center.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
                     guard self?.state != .transcribing else { return }
-                    await WhisperEngine.shared.unload()
+                    await LocalEngine.unloadAll()
                 }
             })
         publishStatus(alive: false)
