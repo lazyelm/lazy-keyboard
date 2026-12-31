@@ -58,9 +58,10 @@ phone needs Developer Mode on (Settings > Privacy & Security > Developer Mode).
 
 One-time setup, with the phone and this PC:
 
-1. Install iTunes and iCloud **from apple.com** (not the Microsoft Store), then
-   AltServer from altstore.io. Plug the phone in and install AltStore onto it
-   from the AltServer tray icon.
+1. Install iTunes from the Microsoft Store, open it, sign in and turn on Wi-Fi
+   sync for the phone. Install AltServer from altstore.io and run it as
+   administrator. Plug the phone in and install AltStore onto it from the
+   AltServer tray icon. (iCloud is no longer needed.)
 2. In AltStore on the phone: Sources > `+` and add
    `https://github.com/OWNER/REPO/releases/download/latest/altstore-source.json`
    (the repository must be public for this URL to work).
