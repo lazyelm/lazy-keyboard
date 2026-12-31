@@ -1,0 +1,77 @@
+import Foundation
+
+/// A keyboard extension cannot use the microphone, so the app records and
+/// transcribes while the keyboard drives it: Darwin notifications carry the
+/// commands, small files in the shared container carry state and results.
+enum DictationState: String, Codable {
+    case idle, recording, transcribing, error
+}
+
+struct DictationStatus: Codable {
+    var state: DictationState = .idle
+    var error: String?
+    /// Rewritten every second while the app's microphone session is running.
+    var heartbeat: Date = .distantPast
+
+    var sessionAlive: Bool { abs(Date().timeIntervalSince(heartbeat)) < 3 }
+}
+
+struct DictationResult: Codable {
+    var id: String
+    var text: String
+    var date: Date
+}
+
+enum DictationBridge {
+    enum Note: String, CaseIterable {
+        case start, stop, cancel, stateChanged, result
+
+        var darwinName: String { "app.lazykeyboard.dictation." + rawValue }
+        var localName: Notification.Name { Notification.Name(darwinName) }
+    }
+
+    private static let statusFile = "dictation-status.json"
+    private static let resultFile = "dictation-result.json"
+    private static let consumedKey = "consumedDictationResult"
+    private static var observed = Set<String>()
+
+    static var status: DictationStatus {
+        get { SharedStore.read(DictationStatus.self, from: statusFile) ?? DictationStatus() }
+        set { SharedStore.write(newValue, to: statusFile) }
+    }
+
+    static func publish(result text: String) {
+        SharedStore.write(DictationResult(id: UUID().uuidString, text: text, date: Date()), to: resultFile)
+    }
+
+    /// Returns a recent result exactly once per process that asks.
+    static func takeResult() -> String? {
+        guard let result = SharedStore.read(DictationResult.self, from: resultFile),
+              Date().timeIntervalSince(result.date) < 120,
+              UserDefaults.standard.string(forKey: consumedKey) != result.id else { return nil }
+        UserDefaults.standard.set(result.id, forKey: consumedKey)
+        return result.text
+    }
+
+    static func post(_ note: Note) {
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName(note.darwinName as CFString), nil, nil, true)
+    }
+
+    /// Re-broadcasts the cross-process notification on NotificationCenter.default
+    /// under `note.localName`.
+    static func observe(_ note: Note) {
+        guard observed.insert(note.darwinName).inserted else { return }
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(), nil,
+            { _, _, name, _, _ in
+                guard let name = name else { return }
+                let local = Notification.Name(name.rawValue as String)
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: local, object: nil)
+                }
+            },
+            note.darwinName as CFString, nil, .deliverImmediately)
+    }
+}

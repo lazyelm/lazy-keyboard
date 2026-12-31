@@ -1,0 +1,180 @@
+import AVFoundation
+import SwiftUI
+
+/// Owns the microphone session and answers the keyboard's start / stop / cancel
+/// commands, including while the app is in the background.
+@MainActor
+final class DictationService: ObservableObject {
+    static let shared = DictationService()
+
+    @Published private(set) var state: DictationState = .idle
+    @Published private(set) var sessionActive = false
+    @Published private(set) var lastTranscript = ""
+    @Published private(set) var lastError: String?
+    /// True when recording was started by the keyboard, so the UI can say "go back".
+    @Published var startedFromKeyboard = false
+
+    private let recorder = AudioRecorder()
+    private var heartbeat: Timer?
+    private var idleSince = Date()
+    private var observers: [NSObjectProtocol] = []
+
+    private init() {
+        for note in [DictationBridge.Note.start, .stop, .cancel] {
+            DictationBridge.observe(note)
+            observers.append(NotificationCenter.default.addObserver(
+                forName: note.localName, object: nil, queue: .main) { [weak self] _ in
+                    Task { @MainActor in self?.handle(note) }
+                })
+        }
+        // A call, Siri or a headphone change stops the engine. Recover on our own
+        // so the keyboard never has to reopen the app.
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+                let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                let began = raw == AVAudioSession.InterruptionType.began.rawValue
+                Task { @MainActor in self?.interruption(began: began) }
+            })
+        for name in [Notification.Name.AVAudioEngineConfigurationChange, AVAudioSession.mediaServicesWereResetNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.recoverMicrophone() }
+            })
+        }
+        // iOS kills background apps that hold a lot of memory. When it warns us,
+        // drop the Whisper model (hundreds of MB) rather than lose the session.
+        observers.append(center.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    guard self?.state != .transcribing else { return }
+                    await WhisperEngine.shared.unload()
+                }
+            })
+        publishStatus(alive: false)
+    }
+
+    private func interruption(began: Bool) {
+        guard sessionActive else { return }
+        if began {
+            // Keep what was said before the interruption.
+            if state == .recording { stopAndTranscribe() }
+        } else {
+            recoverMicrophone()
+        }
+    }
+
+    private func recoverMicrophone() {
+        guard sessionActive, !recorder.engineRunning else { return }
+        try? recorder.restart()
+    }
+
+    private func handle(_ note: DictationBridge.Note) {
+        switch note {
+        case .start: Task { await startRecording() }
+        case .stop: stopAndTranscribe()
+        case .cancel: cancel()
+        default: break
+        }
+    }
+
+    // MARK: Commands
+
+    func startRecording() async {
+        guard state == .idle || state == .error else { return }
+        do {
+            try await openSession()
+            recorder.beginCapture()
+            lastError = nil
+            setState(.recording)
+        } catch {
+            fail(error)
+        }
+    }
+
+    func stopAndTranscribe() {
+        guard state == .recording else { return }
+        let samples = recorder.endCapture()
+        setState(.transcribing)
+        Task {
+            do {
+                let text = try await TranscriptionPipeline.run(samples)
+                lastTranscript = text
+                if !text.isEmpty { DictationBridge.publish(result: text) }
+                setState(.idle)
+                DictationBridge.post(.result)
+            } catch {
+                fail(error)
+            }
+            startedFromKeyboard = false
+            idleSince = Date()
+            if Prefs.keepAlive == 0 { endSession() }
+        }
+    }
+
+    func cancel() {
+        guard state == .recording else { return }
+        _ = recorder.endCapture()
+        startedFromKeyboard = false
+        idleSince = Date()
+        setState(.idle)
+    }
+
+    func endSession() {
+        heartbeat?.invalidate()
+        heartbeat = nil
+        recorder.stop()
+        sessionActive = false
+        if state != .transcribing { state = .idle }
+        publishStatus(alive: false)
+        DictationBridge.post(.stateChanged)
+    }
+
+    // MARK: Session
+
+    private func openSession() async throws {
+        guard !sessionActive else { return }
+        guard await AudioRecorder.requestPermission() else {
+            throw DictationError.message("Microphone access is off. Enable it in Settings › Lazy Keyboard.")
+        }
+        try recorder.start()
+        sessionActive = true
+        idleSince = Date()
+        heartbeat?.invalidate()
+        heartbeat = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+    }
+
+    private func tick() {
+        guard sessionActive else { return }
+        let limit = Prefs.keepAlive
+        if limit >= 0, state == .idle, Date().timeIntervalSince(idleSince) > limit * 60 {
+            endSession()
+            return
+        }
+        // Retries every second until iOS gives the microphone back.
+        recoverMicrophone()
+        publishStatus(alive: recorder.engineRunning)
+    }
+
+    private func setState(_ new: DictationState) {
+        state = new
+        publishStatus(alive: sessionActive)
+        DictationBridge.post(.stateChanged)
+    }
+
+    private func publishStatus(alive: Bool) {
+        DictationBridge.status = DictationStatus(
+            state: state, error: lastError, heartbeat: alive ? Date() : .distantPast)
+    }
+
+    private func fail(_ error: Error) {
+        lastError = error.localizedDescription
+        _ = recorder.endCapture()
+        setState(.error)
+        Task {
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            if state == .error { setState(.idle) }
+        }
+    }
+}

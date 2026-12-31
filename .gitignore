@@ -1,0 +1,10 @@
+*.xcodeproj
+App/Info.plist
+Keyboard/Info.plist
+build/
+.build/
+Payload/
+*.ipa
+DerivedData/
+.DS_Store
+xcuserdata/

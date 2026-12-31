@@ -1,0 +1,19 @@
+import SwiftUI
+
+@main
+struct LazyKeyboardApp: App {
+    @StateObject private var dictation = DictationService.shared
+
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+                .environmentObject(dictation)
+                .onOpenURL { url in
+                    // lazykeyboard://dictate — sent by the keyboard's mic key.
+                    guard url.scheme == "lazykeyboard", url.host == "dictate" else { return }
+                    dictation.startedFromKeyboard = true
+                    Task { await dictation.startRecording() }
+                }
+        }
+    }
+}
