@@ -327,7 +327,7 @@ final class KeyboardView: UIView {
                 // Only a deliberate hold-and-drag moves the cursor; a quick thumb
                 // that skids along the space bar is still a space.
                 if !track.cursorMode, abs(p.x - track.start.x) > 24,
-                   Date().timeIntervalSince(track.began) > 0.18 {
+                   Date().timeIntervalSince(track.began) > 0.45 {
                     track.cursorMode = true
                     track.anchorX = p.x
                 }

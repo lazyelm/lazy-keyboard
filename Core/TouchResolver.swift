@@ -19,7 +19,7 @@ public struct TouchResolver: Sendable {
     public var digitDepth: CGFloat = 0.75
     public var digitDepthMidWord: CGFloat = 0.45
     /// Share of the "." key, from its left edge, that types a space.
-    public var spaceReach: CGFloat = 0.5
+    public var spaceReach: CGFloat = 0.25
     /// Share of the letter beside delete, from its right edge, that deletes.
     public var deleteReach: CGFloat = 0.18
     public var deleteReachUnlikely: CGFloat = 0.4

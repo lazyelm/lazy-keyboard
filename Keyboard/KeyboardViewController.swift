@@ -58,6 +58,21 @@ final class KeyboardViewController: UIInputViewController {
     /// Spell checker used only on the worker queue.
     private let backgroundChecker = UITextChecker()
     private let debugLabel = UILabel()
+    private var statsLine = ""
+    /// Diagnostics: every key exactly as pressed, before autocorrect. "_" is
+    /// space, "<" is delete, "[was>now]" is a correction.
+    private var keyLog = ""
+
+    private func log(_ entry: String) {
+        guard settings.touchDebug else { return }
+        keyLog = String((keyLog + entry).suffix(46))
+        renderDebug()
+    }
+
+    private func renderDebug() {
+        guard !debugLabel.isHidden else { return }
+        debugLabel.text = statsLine + "\n" + keyLog
+    }
     private static let processStart = Date()
     private var observers: [NSObjectProtocol] = []
 
@@ -103,12 +118,16 @@ final class KeyboardViewController: UIInputViewController {
         debugLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
         debugLabel.textColor = .secondaryLabel
         debugLabel.textAlignment = .center
+        debugLabel.numberOfLines = 2
+        debugLabel.lineBreakMode = .byTruncatingHead
+        debugLabel.backgroundColor = UIColor.systemBackground.withAlphaComponent(0.85)
         debugLabel.isUserInteractionEnabled = false
         debugLabel.isHidden = true
         debugLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(debugLabel)
         NSLayoutConstraint.activate([
             debugLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            debugLabel.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -8),
             debugLabel.bottomAnchor.constraint(equalTo: suggestionBar.bottomAnchor, constant: 1),
         ])
         keyboardView.onStats = { [weak self] s in
@@ -116,7 +135,8 @@ final class KeyboardViewController: UIInputViewController {
             // "up" restarts from zero if iOS killed and relaunched the keyboard.
             let up = Int(Date().timeIntervalSince(KeyboardViewController.processStart))
             let free = os_proc_available_memory() / 1_048_576
-            self.debugLabel.text = "touch \(s.down) typed \(s.typed) cancel \(s.cancelled) miss \(s.missed) · up \(up)s · \(free)MB free"
+            self.statsLine = "touch \(s.down) typed \(s.typed) cancel \(s.cancelled) miss \(s.missed) · up \(up)s · \(free)MB"
+            self.renderDebug()
         }
 
         rebuildKeys()
@@ -276,12 +296,14 @@ final class KeyboardViewController: UIInputViewController {
         if isLetter || (s == "'" && !currentWord.isEmpty) {
             let out = (isLetter && shift != .off) ? s.uppercased() : s
             textDocumentProxy.insertText(out)
+            log(out)
             currentWord += out
             currentTouches.append(point)
             if shift == .on { shift = .off }
         } else {
             commitWord()
             textDocumentProxy.insertText(s)
+            log(s)
         }
         afterEdit()
     }
@@ -293,12 +315,14 @@ final class KeyboardViewController: UIInputViewController {
            let previous = before.dropLast().last, previous.isLetter || previous.isNumber || ")\"'".contains(previous) {
             textDocumentProxy.deleteBackward()
             textDocumentProxy.insertText(". ")
+            log("[_>.]")
             lastAutocorrect = nil
             lastSpace = .distantPast
         } else {
             lastAutocorrect = nil
             commitWord()
             textDocumentProxy.insertText(" ")
+            log("_")
             lastSpace = Date()
         }
         if page != .letters {
@@ -325,6 +349,7 @@ final class KeyboardViewController: UIInputViewController {
             }
         }
         textDocumentProxy.deleteBackward()
+        log("<")
         if !currentWord.isEmpty {
             currentWord.removeLast()
             currentTouches.removeLast()
@@ -367,6 +392,7 @@ final class KeyboardViewController: UIInputViewController {
         guard before.hasSuffix(currentWord) else { return }
         for _ in 0..<currentWord.count { textDocumentProxy.deleteBackward() }
         textDocumentProxy.insertText(fix)
+        log("[\(currentWord)>\(fix)]")
         lastAutocorrect = (currentWord, fix)
     }
 

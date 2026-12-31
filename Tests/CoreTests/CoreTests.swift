@@ -234,7 +234,7 @@ final class CoreTests: XCTestCase {
             frames[resolver.resolve(point: p, frames: frames, priors: priors)!].key.kind
         }
         // Left part of "." is a space; a clear hit on its right side is still ".".
-        XCTAssertEqual(kind(CGPoint(x: dot.frame.minX + 6, y: dot.frame.midY)), .space)
+        XCTAssertEqual(kind(CGPoint(x: dot.frame.minX + 0.15 * dot.frame.width, y: dot.frame.midY)), .space)
         XCTAssertEqual(kind(CGPoint(x: dot.frame.maxX - 8, y: dot.frame.midY)), .character("."))
         // Right edge of "m" deletes; how much depends on whether "m" is plausible.
         let m = frames.first { $0.key.character == "m" }!
