@@ -426,8 +426,13 @@ final class KeyboardViewController: UIInputViewController {
     // MARK: Dictation
 
     private func micTapped() {
-        guard hasFullAccess, SharedStore.isAvailable else {
-            flash("Dictation needs Full Access: Settings › Keyboards › Lazy Keyboard")
+        // Two separate causes, so the message says which one it is.
+        guard hasFullAccess else {
+            flash("Turn on Allow Full Access: Settings › Keyboards › Lazy Keyboard")
+            return
+        }
+        guard AppGroup.containerURL != nil else {
+            flash("Keyboard can't reach the app's shared storage (\(AppGroup.identifier))")
             return
         }
         commitWord()
