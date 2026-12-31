@@ -22,9 +22,17 @@ struct DictationResult: Codable {
     var date: Date
 }
 
+/// What has been heard so far in the recording that is still running.
+struct DictationPartial: Codable {
+    /// Changes with every recording.
+    var session: String
+    var text: String
+    var date: Date
+}
+
 enum DictationBridge {
     enum Note: String, CaseIterable {
-        case start, stop, cancel, stateChanged, result
+        case start, stop, cancel, stateChanged, result, partial
 
         var darwinName: String { "app.lazykeyboard.dictation." + rawValue }
         var localName: Notification.Name { Notification.Name(darwinName) }
@@ -32,12 +40,24 @@ enum DictationBridge {
 
     private static let statusFile = "dictation-status.json"
     private static let resultFile = "dictation-result.json"
+    private static let partialFile = "dictation-partial.json"
     private static let consumedKey = "consumedDictationResult"
     private static var observed = Set<String>()
 
     static var status: DictationStatus {
         get { SharedStore.read(DictationStatus.self, from: statusFile) ?? DictationStatus() }
         set { SharedStore.write(newValue, to: statusFile) }
+    }
+
+    static func publish(partial text: String, session: String) {
+        SharedStore.write(DictationPartial(session: session, text: text, date: Date()), to: partialFile)
+    }
+
+    /// The live transcript, if one was written in the last few seconds.
+    static var partial: DictationPartial? {
+        guard let partial = SharedStore.read(DictationPartial.self, from: partialFile),
+              Date().timeIntervalSince(partial.date) < 15 else { return nil }
+        return partial
     }
 
     static func publish(result text: String) {

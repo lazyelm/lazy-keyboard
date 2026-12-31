@@ -210,6 +210,39 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(BigramModel(data: Data(bytes), wordCount: 21))
     }
 
+    func testNoDeadZoneBesideTheMiddleRow() {
+        let resolver = TouchResolver()
+        let a = frames.first { $0.key.character == "a" }!
+        let l = frames.first { $0.key.character == "l" }!
+        XCTAssertGreaterThan(a.frame.minX, 5)
+        for y in [a.frame.midY - 8, a.frame.midY, a.frame.maxY - 2] {
+            let left = resolver.resolve(point: CGPoint(x: 2, y: y), frames: frames, priors: [:])!
+            XCTAssertEqual(frames[left].key.character, "a")
+            let right = resolver.resolve(point: CGPoint(x: 398, y: y), frames: frames, priors: [:])!
+            XCTAssertEqual(frames[right].key.character, "l")
+        }
+        XCTAssertEqual(l.hit.maxX, 400, accuracy: 0.001)
+    }
+
+    func testSpaceAndDeleteWinTheirBorders() {
+        let resolver = TouchResolver()
+        let dot = frames.first { $0.key.character == "." }!
+        func kind(_ p: CGPoint, _ priors: [Character: Double] = [:]) -> KeyKind {
+            frames[resolver.resolve(point: p, frames: frames, priors: priors)!].key.kind
+        }
+        // Left part of "." is a space; a clear hit on its right side is still ".".
+        XCTAssertEqual(kind(CGPoint(x: dot.frame.minX + 6, y: dot.frame.midY)), .space)
+        XCTAssertEqual(kind(CGPoint(x: dot.frame.maxX - 8, y: dot.frame.midY)), .character("."))
+        // Right edge of "m" deletes; how much depends on whether "m" is plausible.
+        let m = frames.first { $0.key.character == "m" }!
+        let nearEdge = CGPoint(x: m.frame.maxX - 3, y: m.frame.midY)
+        let third = CGPoint(x: m.frame.maxX - 0.3 * m.frame.width, y: m.frame.midY)
+        XCTAssertEqual(kind(nearEdge, ["m": 0.5]), .backspace)
+        XCTAssertEqual(kind(third, ["m": 0.5]), .character("m"))
+        XCTAssertEqual(kind(third, ["m": 0.001]), .backspace)
+        XCTAssertEqual(kind(CGPoint(x: m.frame.midX, y: m.frame.midY), ["m": 0.001]), .character("m"))
+    }
+
     func testSuggestionsIncludeCompletions() {
         let corrector = Autocorrector(lexicon: lexicon)
         let result = corrector.evaluate(typed: "wor", touches: [], geometry: KeyGeometry(frames: frames))

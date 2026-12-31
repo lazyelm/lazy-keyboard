@@ -13,6 +13,11 @@ public struct TouchResolver: Sendable {
     public var coreY: CGFloat = 0.34
     /// Thumbs land low: shift touches up by this fraction of a key height.
     public var verticalBias: CGFloat = 0.06
+    /// Share of the "." key, from its left edge, that types a space.
+    public var spaceReach: CGFloat = 0.5
+    /// Share of the letter beside delete, from its right edge, that deletes.
+    public var deleteReach: CGFloat = 0.18
+    public var deleteReachUnlikely: CGFloat = 0.4
 
     public init() {}
 
@@ -21,6 +26,7 @@ public struct TouchResolver: Sendable {
     public func resolve(point: CGPoint, frames: [KeyFrame], priors: [Character: Double],
                         midWord: Bool = false) -> Int? {
         guard let hit = nearest(point, frames) else { return nil }
+        if let neighbour = favoured(over: hit, at: point, frames: frames, priors: priors) { return neighbour }
         guard frames[hit].key.character != nil else { return hit }
 
         var p = point
@@ -64,6 +70,27 @@ public struct TouchResolver: Sendable {
         return best
     }
 
+    /// Some keys sit next to one that is wanted far more often, and thumbs fall
+    /// short of it. The common key takes the near part of its neighbour:
+    ///  - space takes the left half of the "." (or ",") key beside it;
+    ///  - delete takes the right edge of the letter beside it, and more of it
+    ///    when that letter would not continue any word being typed.
+    private func favoured(over hit: Int, at p: CGPoint, frames: [KeyFrame],
+                          priors: [Character: Double]) -> Int? {
+        let f = frames[hit]
+        guard let s = f.key.character, s.count == 1, let c = s.first else { return nil }
+        if c == "." || c == ",", hit > 0, frames[hit - 1].row == f.row, frames[hit - 1].key.kind == .space {
+            return p.x < f.frame.minX + spaceReach * f.frame.width ? hit - 1 : nil
+        }
+        if c.isLetter, hit + 1 < frames.count, frames[hit + 1].row == f.row,
+           frames[hit + 1].key.kind == .backspace {
+            let unlikely = priors.isEmpty || (priors[c] ?? 0) < 0.03
+            let reach = unlikely ? deleteReachUnlikely : deleteReach
+            return p.x > f.frame.maxX - reach * f.frame.width ? hit + 1 : nil
+        }
+        return nil
+    }
+
     private static func isLetter(_ key: Key) -> Bool {
         guard let s = key.character, s.count == 1, let c = s.first else { return false }
         return c.isLetter
@@ -73,9 +100,9 @@ public struct TouchResolver: Sendable {
         var best: Int?
         var bestDistance = CGFloat.infinity
         for (i, f) in frames.enumerated() {
-            if f.frame.contains(p) { return i }
-            let dx = max(f.frame.minX - p.x, 0, p.x - f.frame.maxX)
-            let dy = max(f.frame.minY - p.y, 0, p.y - f.frame.maxY)
+            if f.hit.contains(p) { return i }
+            let dx = max(f.hit.minX - p.x, 0, p.x - f.hit.maxX)
+            let dy = max(f.hit.minY - p.y, 0, p.y - f.hit.maxY)
             let d = dx * dx + dy * dy
             if d < bestDistance {
                 bestDistance = d

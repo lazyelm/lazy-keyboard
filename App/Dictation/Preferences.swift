@@ -39,6 +39,7 @@ enum Prefs {
     static let cleanupBaseURL = "cleanupBaseURL"
     static let cleanupChatModel = "cleanupChatModel"
     static let keepAliveMinutes = "keepAliveMinutes"
+    static let livePreview = "livePreview"
 
     static let defaultAPIBaseURL = "https://api.openai.com/v1"
     static let defaultAPIModel = "gpt-4o-mini-transcribe"
@@ -58,6 +59,11 @@ enum Prefs {
 
     static var currentCleanup: CleanupMode {
         CleanupMode(rawValue: string(cleanupMode, default: "off")) ?? .off
+    }
+
+    /// Type the words into the text field while you are still speaking (default on).
+    static var live: Bool {
+        defaults.object(forKey: livePreview) == nil ? true : defaults.bool(forKey: livePreview)
     }
 
     /// Minutes the microphone session stays ready after a dictation.

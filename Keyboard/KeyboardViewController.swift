@@ -39,6 +39,13 @@ final class KeyboardViewController: UIInputViewController {
     /// Only the one on screen may react to dictation, or a hidden one swallows the text.
     private var onScreen = false
     private var predictions: [String] = []
+    /// Live dictation: the recording being typed out, and exactly what this
+    /// keyboard has put in the text field for it so far.
+    private var liveSession: String?
+    private var liveInserted = ""
+    private var liveLead = ""
+    /// The text changed under us (the user typed or moved the cursor): hands off.
+    private var liveBroken = false
     /// When this keyboard last changed the text itself.
     private var lastOwnEdit = Date.distantPast
     /// Newest suggestion request, readable from the worker queue so stale
@@ -46,7 +53,7 @@ final class KeyboardViewController: UIInputViewController {
     private let newestRequest = RequestCounter()
     /// Spell checker used only on the worker queue.
     private let backgroundChecker = UITextChecker()
-    private weak var tunedWindow: UIWindow?
+    private let debugLabel = UILabel()
     private var observers: [NSObjectProtocol] = []
 
     private let barHeight: CGFloat = 42
@@ -87,10 +94,26 @@ final class KeyboardViewController: UIInputViewController {
         height.isActive = true
         heightConstraint = height
 
+        debugLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+        debugLabel.textColor = .secondaryLabel
+        debugLabel.textAlignment = .center
+        debugLabel.isUserInteractionEnabled = false
+        debugLabel.isHidden = true
+        debugLabel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(debugLabel)
+        NSLayoutConstraint.activate([
+            debugLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            debugLabel.bottomAnchor.constraint(equalTo: suggestionBar.bottomAnchor, constant: 1),
+        ])
+        keyboardView.onStats = { [weak self] s in
+            guard let self, !self.debugLabel.isHidden else { return }
+            self.debugLabel.text = "touches \(s.down)  typed \(s.typed)  cancelled \(s.cancelled)  slid \(s.slid)  missed \(s.missed)"
+        }
+
         rebuildKeys()
         loadLexicon()
 
-        for note in [DictationBridge.Note.stateChanged, .result] {
+        for note in [DictationBridge.Note.stateChanged, .result, .partial] {
             DictationBridge.observe(note)
             observers.append(NotificationCenter.default.addObserver(
                 forName: note.localName, object: nil, queue: .main) { [weak self] _ in
@@ -106,6 +129,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         settings = KeyboardSettings.load()
+        debugLabel.isHidden = !settings.touchDebug
         rebuildKeys()
         syncWordFromContext()
         updateAutoShift()
@@ -133,9 +157,7 @@ final class KeyboardViewController: UIInputViewController {
     /// a system swipe, which makes the outer keys (q, a, p, l, shift) lag or
     /// miss quick taps. Ask for those touches immediately.
     private func releaseEdgeTouches() {
-        guard let window = view.window, window !== tunedWindow else { return }
-        tunedWindow = window
-        window.gestureRecognizers?.forEach {
+        view.window?.gestureRecognizers?.forEach {
             $0.delaysTouchesBegan = false
             $0.cancelsTouchesInView = false
         }
@@ -183,7 +205,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func rebuildKeys() {
         let rows = LayoutEngine.rows(layout: settings.layout, page: page, numberRow: settings.numberRow,
-                                     showGlobe: needsInputModeSwitchKey, showMic: true)
+                                     showGlobe: needsInputModeSwitchKey, showMic: false)
         keyboardView.setRows(rows)
         keyboardView.shiftState = shift
         keyboardView.returnTitle = returnTitle
@@ -521,7 +543,12 @@ final class KeyboardViewController: UIInputViewController {
 
     private func renderBar() {
         guard let result = pending, pendingWord == currentWord, !currentWord.isEmpty else {
-            suggestionBar.items = currentWord.isEmpty ? predictions.map { SuggestionBar.Item(text: $0) } : []
+            // Shown the way they will be typed: "I", and capitalised at a sentence start.
+            let capital = shift != .off
+            suggestionBar.items = currentWord.isEmpty ? predictions.map {
+                let word = $0 == "i" || $0.hasPrefix("i'") ? "I" + $0.dropFirst() : $0
+                return SuggestionBar.Item(text: capital ? word.prefix(1).uppercased() + word.dropFirst() : word)
+            } : []
             return
         }
         var items: [SuggestionBar.Item] = []
@@ -580,6 +607,9 @@ final class KeyboardViewController: UIInputViewController {
 
     private func cancelDictation() {
         startTimeout?.invalidate()
+        // Take back what was typed live.
+        if !liveInserted.isEmpty, !liveBroken { replaceLive(with: nil) }
+        endLive()
         if overlay.mode == .listening || overlay.mode == .starting { DictationBridge.post(.cancel) }
         overlay.mode = .hidden
     }
@@ -592,6 +622,13 @@ final class KeyboardViewController: UIInputViewController {
             case .recording:
                 startTimeout?.invalidate()
                 overlay.mode = .listening
+                if let partial = DictationBridge.partial {
+                    if liveSession != partial.session {
+                        endLive()
+                        liveSession = partial.session
+                    }
+                    replaceLive(with: partial.text)
+                }
                 return
             case .transcribing:
                 overlay.mode = .transcribing
@@ -606,8 +643,53 @@ final class KeyboardViewController: UIInputViewController {
         if overlay.mode != .starting { overlay.mode = .hidden }
         if let text = DictationBridge.takeResult(), !text.isEmpty {
             overlay.mode = .hidden
-            insertDictation(text)
+            if liveInserted.isEmpty {
+                insertDictation(text)
+            } else if !liveBroken {
+                // Swap the live text for the final pass.
+                replaceLive(with: text)
+                afterEdit()
+            }
+            endLive()
         }
+    }
+
+    private func endLive() {
+        liveSession = nil
+        liveInserted = ""
+        liveLead = ""
+        liveBroken = false
+    }
+
+    /// Makes the text field show `text` for the current recording, changing only
+    /// what differs from what is already there. nil removes it.
+    private func replaceLive(with text: String?) {
+        guard !liveBroken else { return }
+        let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        if liveInserted.isEmpty {
+            commitWord()
+            liveLead = ""
+            if let last = before.last, !last.isWhitespace, !"([{\"\u{201C}".contains(last) { liveLead = " " }
+        } else {
+            // Apps only show keyboards the last stretch of text, so compare what we can see.
+            let intact = before.count >= liveInserted.count
+                ? before.hasSuffix(liveInserted) : liveInserted.hasSuffix(before)
+            guard intact else {
+                liveBroken = true
+                return
+            }
+        }
+        let target = text.map { liveLead + $0 } ?? ""
+        guard target != liveInserted else { return }
+        let old = Array(liveInserted)
+        let new = Array(target)
+        var common = 0
+        while common < old.count, common < new.count, old[common] == new[common] { common += 1 }
+        for _ in 0..<(old.count - common) { textDocumentProxy.deleteBackward() }
+        if common < new.count { textDocumentProxy.insertText(String(new[common...])) }
+        liveInserted = target
+        lastOwnEdit = Date()
+        resetWord()
     }
 
     private func insertDictation(_ text: String) {
@@ -700,12 +782,16 @@ extension KeyboardViewController: KeyboardViewDelegate {
 // MARK: - SuggestionBarDelegate
 
 extension KeyboardViewController: SuggestionBarDelegate {
+    func suggestionBarDidTapMic(_ bar: SuggestionBar) {
+        if settings.haptics, hasFullAccess { haptic.impactOccurred() }
+        micTapped()
+    }
+
     func suggestionBar(_ bar: SuggestionBar, didSelect item: SuggestionBar.Item) {
         guard !currentWord.isEmpty else {
             // A next-word prediction: nothing to replace, just type it.
             guard !item.text.isEmpty else { return }
-            let word = shift != .off ? item.text.prefix(1).uppercased() + item.text.dropFirst() : item.text
-            textDocumentProxy.insertText(word + " ")
+            textDocumentProxy.insertText(item.text + " ")
             lastAutocorrect = nil
             resetWord()
             afterEdit()

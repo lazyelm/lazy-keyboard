@@ -15,6 +15,7 @@ struct ContentView: View {
     @AppStorage(Prefs.cleanupBaseURL) private var cleanupBaseURL = Prefs.defaultAPIBaseURL
     @AppStorage(Prefs.cleanupChatModel) private var cleanupChatModel = Prefs.defaultChatModel
     @AppStorage(Prefs.keepAliveMinutes) private var keepAlive = -1.0
+    @AppStorage(Prefs.livePreview) private var livePreview = true
 
     var body: some View {
         NavigationStack {
@@ -40,6 +41,13 @@ struct ContentView: View {
                 keyboardSection
                 engineSection
                 cleanupSection
+                Section {
+                    Toggle("Type while I speak", isOn: $livePreview)
+                } header: {
+                    Text("Live dictation")
+                } footer: {
+                    Text("Words appear in the text field as you talk and are revised as the model hears more. The final pass (and cleanup, if on) replaces them when you stop. Works with Apple and local models; with your own API key the text arrives when you stop.")
+                }
                 Section {
                     Picker("Keep microphone ready", selection: $keepAlive) {
                         Text("Always").tag(-1.0)
@@ -135,6 +143,7 @@ struct ContentView: View {
             Toggle("Auto-capitalize", isOn: $keyboard.autoCapitalize)
             Toggle("Double-space for period", isOn: $keyboard.doubleSpacePeriod)
             Toggle("Haptic feedback", isOn: $keyboard.haptics)
+            Toggle("Show touch counter", isOn: $keyboard.touchDebug)
         }
     }
 

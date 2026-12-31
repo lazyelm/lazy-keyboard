@@ -2,6 +2,7 @@ import UIKit
 
 protocol SuggestionBarDelegate: AnyObject {
     func suggestionBar(_ bar: SuggestionBar, didSelect item: SuggestionBar.Item)
+    func suggestionBarDidTapMic(_ bar: SuggestionBar)
 }
 
 final class SuggestionBar: UIView {
@@ -22,6 +23,9 @@ final class SuggestionBar: UIView {
     private var buttons: [UIButton] = []
     private var separators: [UIView] = []
     private let messageLabel = UILabel()
+    /// Dictation, at the left end of the bar.
+    private let micButton = UIButton(type: .system)
+    private let micWidth: CGFloat = 52
 
     var items: [Item] = [] {
         didSet { if items != oldValue { render() } }
@@ -48,6 +52,15 @@ final class SuggestionBar: UIView {
             addSubview(line)
             separators.append(line)
         }
+        micButton.setImage(UIImage(systemName: "mic.fill",
+                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)),
+                           for: .normal)
+        micButton.tintColor = .white
+        micButton.backgroundColor = KeyColors.mic
+        micButton.layer.cornerCurve = .continuous
+        micButton.accessibilityLabel = "Dictate"
+        micButton.addTarget(self, action: #selector(micTapped), for: .touchUpInside)
+        addSubview(micButton)
         messageLabel.textAlignment = .center
         messageLabel.font = .systemFont(ofSize: 14)
         messageLabel.textColor = .secondaryLabel
@@ -59,16 +72,28 @@ final class SuggestionBar: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    /// The strip just above the top row of keys belongs to the keys: a thumb
+    /// aiming at Q-P often lands a little high.
+    static let keyOverlap: CGFloat = 10
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        point.y < bounds.height - SuggestionBar.keyOverlap && super.point(inside: point, with: event)
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        let w = bounds.width / 3
+        let micHeight = bounds.height - SuggestionBar.keyOverlap - 4
+        micButton.frame = CGRect(x: 5, y: 4, width: micWidth - 8, height: micHeight)
+        micButton.layer.cornerRadius = micHeight / 2
+        let left = micWidth
+        let w = (bounds.width - left) / 3
         for (i, button) in buttons.enumerated() {
-            button.frame = CGRect(x: CGFloat(i) * w + 4, y: 0, width: w - 8, height: bounds.height)
+            button.frame = CGRect(x: left + CGFloat(i) * w + 4, y: 0, width: w - 8, height: bounds.height)
         }
         for (i, line) in separators.enumerated() {
-            line.frame = CGRect(x: CGFloat(i + 1) * w, y: 11, width: 1, height: bounds.height - 22)
+            line.frame = CGRect(x: left + CGFloat(i + 1) * w, y: 11, width: 1, height: bounds.height - 22)
         }
-        messageLabel.frame = bounds.insetBy(dx: 12, dy: 0)
+        messageLabel.frame = CGRect(x: left + 4, y: 0, width: bounds.width - left - 12, height: bounds.height)
     }
 
     private func render() {
@@ -101,6 +126,10 @@ final class SuggestionBar: UIView {
     }
 
     private var slotItems: [Item?] = [nil, nil, nil]
+
+    @objc private func micTapped() {
+        delegate?.suggestionBarDidTapMic(self)
+    }
 
     @objc private func tapped(_ sender: UIButton) {
         guard slotItems.indices.contains(sender.tag), let item = slotItems[sender.tag] else { return }

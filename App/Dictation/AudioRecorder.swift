@@ -99,6 +99,13 @@ final class AudioRecorder {
         lock.unlock()
     }
 
+    /// Everything captured so far, without stopping.
+    func snapshot() -> [Float] {
+        lock.lock()
+        defer { lock.unlock() }
+        return samples
+    }
+
     func endCapture() -> [Float] {
         lock.lock()
         capturing = false

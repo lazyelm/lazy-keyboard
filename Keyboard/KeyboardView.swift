@@ -14,6 +14,8 @@ enum KeyColors {
     static let pressed = dynamic(dark: UIColor(white: 1, alpha: 0.52), light: UIColor(white: 0.80, alpha: 1))
     static let popup = dynamic(dark: UIColor(white: 0.42, alpha: 1), light: .white)
     static let accent = UIColor.systemBlue
+    static let mic = UIColor.systemGreen
+    static let micPressed = UIColor(red: 0.13, green: 0.55, blue: 0.25, alpha: 1)
 }
 
 protocol KeyboardViewDelegate: AnyObject {
@@ -66,6 +68,12 @@ final class KeyCell: UIView {
     }
 
     private func updateColor() {
+        if key.kind == .mic {
+            // The dictation key stands out from everything else.
+            plate.backgroundColor = isPressed ? KeyColors.micPressed : KeyColors.mic
+            icon.tintColor = .white
+            return
+        }
         plate.backgroundColor = isPressed ? KeyColors.pressed : (isLetterStyle ? KeyColors.letter : KeyColors.special)
     }
 
@@ -180,9 +188,24 @@ final class KeyboardView: UIView {
     private var rows: [[Key]] = []
     private var cells: [KeyCell] = []
 
+    /// Counts for the on-screen touch diagnostics.
+    struct Stats {
+        var down = 0, typed = 0, cancelled = 0, slid = 0, missed = 0
+    }
+    private(set) var stats = Stats() {
+        didSet { onStats?(stats) }
+    }
+    var onStats: ((Stats) -> Void)?
+
+    /// Touches a little above the top row still count as the top row.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.inset(by: UIEdgeInsets(top: -SuggestionBar.keyOverlap, left: 0, bottom: -4, right: 0)).contains(point)
+    }
+
     private struct Track {
         var index: Int
         var start: CGPoint
+        var began = Date()
         var last: CGPoint
         var committed = false
         var cursorMode = false
@@ -221,8 +244,10 @@ final class KeyboardView: UIView {
         cells = rows.joined().map { KeyCell(key: $0) }
         cells.forEach { insertSubview($0, at: 0) }
         configureCells()
-        frames = []
+        // Lay out now: a touch arriving before the next layout pass would find
+        // no keys and be lost.
         setNeedsLayout()
+        layoutIfNeeded()
     }
 
     private func configureCells() {
@@ -245,8 +270,13 @@ final class KeyboardView: UIView {
             for id in Array(tracks.keys) { commitIfTypable(id) }
 
             let p = touch.location(in: self)
+            stats.down += 1
+            if frames.count != cells.count { layoutIfNeeded() }
             guard let index = resolver.resolve(point: p, frames: frames, priors: letterPriors, midWord: midWord),
-                  index < cells.count else { continue }
+                  index < cells.count else {
+                stats.missed += 1
+                continue
+            }
             let id = ObjectIdentifier(touch)
             tracks[id] = Track(index: index, start: p, last: p)
             cells[index].isPressed = true
@@ -284,7 +314,10 @@ final class KeyboardView: UIView {
 
             switch frames[track.index].key.kind {
             case .space:
-                if !track.cursorMode, abs(p.x - track.start.x) > 16 {
+                // Only a deliberate hold-and-drag moves the cursor; a quick thumb
+                // that skids along the space bar is still a space.
+                if !track.cursorMode, abs(p.x - track.start.x) > 24,
+                   Date().timeIntervalSince(track.began) > 0.18 {
                     track.cursorMode = true
                     track.anchorX = p.x
                 }
@@ -296,8 +329,15 @@ final class KeyboardView: UIView {
                     }
                 }
             case .character:
-                if let index = resolver.resolve(point: p, frames: frames, priors: letterPriors, midWord: midWord),
+                // A finger rolls as it presses. Stay on the key it landed on until
+                // it is clearly on another one.
+                let home = frames[track.index].frame
+                let slack = home.width * 0.3
+                if !home.insetBy(dx: -slack, dy: -slack).contains(p),
+                   let index = resolver.resolve(point: p, frames: frames, priors: letterPriors, midWord: midWord),
                    index != track.index, index < cells.count, frames[index].key.character != nil {
+                    stats.slid += 1
+                    track.start = p
                     cells[track.index].isPressed = false
                     cells[index].isPressed = true
                     track.index = index
@@ -325,7 +365,8 @@ final class KeyboardView: UIView {
                 continue
             }
             if !track.committed, !track.cursorMode {
-                commit(id, at: touch.location(in: self))
+                // Where the finger landed, not where it rolled to while lifting.
+                commit(id, at: track.start)
             }
             finish(id)
         }
@@ -334,13 +375,14 @@ final class KeyboardView: UIView {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             let id = ObjectIdentifier(touch)
+            stats.cancelled += 1
             // iOS cancels touches near the screen edges when it suspects a system
             // swipe. A finger that barely moved was a tap: keep the letter.
             if let track = tracks[id], !track.committed, !track.cursorMode, !track.showingAlternates,
                track.index < frames.count,
                abs(track.last.x - track.start.x) < 12, abs(track.last.y - track.start.y) < 12 {
                 switch frames[track.index].key.kind {
-                case .character, .space: commit(id, at: track.last)
+                case .character, .space: commit(id, at: track.start)
                 default: break
                 }
             }
@@ -355,7 +397,7 @@ final class KeyboardView: UIView {
         case .character, .space:
             cells[track.index].isPressed = false
             hidePopups()
-            commit(id, at: track.last)
+            commit(id, at: track.start)
         default:
             break
         }
@@ -365,6 +407,10 @@ final class KeyboardView: UIView {
         guard var track = tracks[id], !track.committed, track.index < frames.count else { return }
         track.committed = true
         tracks[id] = track
+        switch frames[track.index].key.kind {
+        case .character, .space: stats.typed += 1
+        default: break
+        }
         // The delegate may swap the rows (page key), which clears `tracks`.
         delegate?.keyboardView(self, didCommit: frames[track.index].key, at: point)
     }

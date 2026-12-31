@@ -28,6 +28,12 @@ TATOEBA = "https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences.
 START = 0xFFFF
 TOKEN = re.compile(r"[a-z]+(?:'[a-z]+)?|[.!?;:,()\"0-9]")
 MIN_TRIPLE = 3
+# Tatoeba's example sentences star the same few people over and over.
+STOCK_NAMES = {
+    "tom", "tom's", "mary", "mary's", "john", "john's", "alice", "boston", "sami", "sami's",
+    "layla", "layla's", "ziri", "yanni", "fadil", "dan", "linda", "skura", "rima", "mennad",
+    "baya", "algeria", "algerian", "kabylie", "berber", "ken", "emily", "jim", "bob",
+}
 
 
 def fetch(url, path):
@@ -72,7 +78,7 @@ def count(words_path, norvig_path=None, tatoeba_path=None, holdout=0):
             continue
         two_back, previous = None, START
         for token in TOKEN.findall(text):
-            word = index.get(token)
+            word = None if token in STOCK_NAMES else index.get(token)
             if word is None:
                 # Punctuation or an unknown word: the chain of context breaks.
                 two_back, previous = None, (START if token in ".!?" else None)

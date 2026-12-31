@@ -37,6 +37,26 @@ struct KeyboardSettings: Codable, Equatable {
     var haptics = true
     /// Let likely next letters win touches that land between two keys.
     var smartTouch = true
+    /// Shows a running count of touches received and letters typed.
+    var touchDebug = false
+
+    init() {}
+
+    /// Settings saved by an older build lack newer fields; keep the rest.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = KeyboardSettings()
+        layout = try c.decodeIfPresent(LayoutID.self, forKey: .layout) ?? d.layout
+        numberRow = try c.decodeIfPresent(Bool.self, forKey: .numberRow) ?? d.numberRow
+        keyHeight = try c.decodeIfPresent(KeyHeight.self, forKey: .keyHeight) ?? d.keyHeight
+        handedness = try c.decodeIfPresent(Handedness.self, forKey: .handedness) ?? d.handedness
+        autocorrect = try c.decodeIfPresent(Bool.self, forKey: .autocorrect) ?? d.autocorrect
+        autoCapitalize = try c.decodeIfPresent(Bool.self, forKey: .autoCapitalize) ?? d.autoCapitalize
+        doubleSpacePeriod = try c.decodeIfPresent(Bool.self, forKey: .doubleSpacePeriod) ?? d.doubleSpacePeriod
+        haptics = try c.decodeIfPresent(Bool.self, forKey: .haptics) ?? d.haptics
+        smartTouch = try c.decodeIfPresent(Bool.self, forKey: .smartTouch) ?? d.smartTouch
+        touchDebug = try c.decodeIfPresent(Bool.self, forKey: .touchDebug) ?? d.touchDebug
+    }
 
     private static let file = "keyboard-settings.json"
 

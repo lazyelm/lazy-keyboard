@@ -52,7 +52,11 @@ public struct Key: Equatable, Sendable {
 
 public struct KeyFrame: Sendable {
     public var key: Key
+    /// Where the key is drawn.
     public var frame: CGRect
+    /// The area that counts as this key. Same as `frame`, except that the keys at
+    /// the ends of a short row (A and L) also own the empty space beside them.
+    public var hit: CGRect
     public var row: Int
 
     public var center: CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
@@ -111,8 +115,16 @@ public enum LayoutEngine {
             for key in row {
                 let w = (key.units + (key.flex ? extra : 0)) * unit
                 let frame = CGRect(x: x, y: CGFloat(r) * rowHeight, width: w, height: rowHeight)
-                result.append(KeyFrame(key: key, frame: frame, row: r))
+                result.append(KeyFrame(key: key, frame: frame, hit: frame, row: r))
                 x += w
+            }
+            // No dead zones: stretch the end keys' touch areas to the screen edges.
+            if let first = result.indices.first(where: { result[$0].row == r }), let last = result.indices.last {
+                let a = result[first].frame
+                result[first].hit = CGRect(x: 0, y: a.minY, width: a.maxX, height: a.height)
+                let b = result[last].frame
+                let left = first == last ? 0 : b.minX
+                result[last].hit = CGRect(x: left, y: b.minY, width: size.width - left, height: b.height)
             }
         }
         return result

@@ -18,6 +18,7 @@ final class DictationService: ObservableObject {
     private var heartbeat: Timer?
     private var idleSince = Date()
     private var observers: [NSObjectProtocol] = []
+    private var liveTask: Task<Void, Never>?
 
     private init() {
         for note in [DictationBridge.Note.start, .stop, .cancel] {
@@ -86,6 +87,7 @@ final class DictationService: ObservableObject {
             recorder.beginCapture()
             lastError = nil
             setState(.recording)
+            startLivePreview()
         } catch {
             fail(error)
         }
@@ -93,6 +95,7 @@ final class DictationService: ObservableObject {
 
     func stopAndTranscribe() {
         guard state == .recording else { return }
+        liveTask?.cancel()
         let samples = recorder.endCapture()
         setState(.transcribing)
         Task {
@@ -117,10 +120,37 @@ final class DictationService: ObservableObject {
 
     func cancel() {
         guard state == .recording else { return }
+        liveTask?.cancel()
         _ = recorder.endCapture()
         startedFromKeyboard = false
         idleSince = Date()
         setState(.idle)
+    }
+
+    /// While recording, keeps re-transcribing what has been said so far and hands
+    /// it to the keyboard, so the words appear as you speak. Each pass starts
+    /// only after the previous one finished, so a slow model just updates less often.
+    private func startLivePreview() {
+        liveTask?.cancel()
+        // Not for API engines: every pass would be a paid upload.
+        guard Prefs.live, Prefs.currentEngine != .api else { return }
+        let session = UUID().uuidString
+        liveTask = Task { [weak self] in
+            var transcribed = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                guard let service = self, !Task.isCancelled, service.state == .recording else { return }
+                let samples = service.recorder.snapshot()
+                // Wait for at least half a second of new audio, more as the recording grows.
+                let needed = max(Int(AudioRecorder.sampleRate * 0.5), samples.count / 20)
+                guard samples.count - transcribed >= needed else { continue }
+                transcribed = samples.count
+                guard let text = try? await TranscriptionPipeline.raw(samples), !text.isEmpty,
+                      !Task.isCancelled, service.state == .recording else { continue }
+                DictationBridge.publish(partial: text, session: session)
+                DictationBridge.post(.partial)
+            }
+        }
     }
 
     func endSession() {

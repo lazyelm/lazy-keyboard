@@ -4,7 +4,19 @@ import WhisperKit
 
 /// Turns recorded audio into text with whichever engine is selected.
 enum TranscriptionPipeline {
+    /// Final pass: transcribe, then apply the optional cleanup.
     static func run(_ samples: [Float]) async throws -> String {
+        var text = try await raw(samples)
+        guard !text.isEmpty else { return "" }
+        // Cleanup is best effort: if it fails, the raw transcript is still useful.
+        if Prefs.currentCleanup != .off, let cleaned = try? await TextCleanup.clean(text), !cleaned.isEmpty {
+            text = cleaned
+        }
+        return text
+    }
+
+    /// Just the speech model, as used for the live preview while speaking.
+    static func raw(_ samples: [Float]) async throws -> String {
         guard samples.count > Int(AudioRecorder.sampleRate * 0.3) else { return "" }
         let language = Prefs.string(Prefs.language, default: "en")
         var text: String
@@ -17,13 +29,7 @@ enum TranscriptionPipeline {
         case .api:
             text = try await OpenAICompatible.transcribe(samples, language: language)
         }
-        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return "" }
-        // Cleanup is best effort: if it fails, the raw transcript is still useful.
-        if Prefs.currentCleanup != .off, let cleaned = try? await TextCleanup.clean(text), !cleaned.isEmpty {
-            text = cleaned
-        }
-        return text
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
