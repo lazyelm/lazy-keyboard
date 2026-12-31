@@ -19,6 +19,8 @@ final class DictationService: ObservableObject {
     private var idleSince = Date()
     private var observers: [NSObjectProtocol] = []
     private var liveTask: Task<Void, Never>?
+    /// One line on how the live preview is doing; the keyboard can display it.
+    private var liveNote: String?
 
     private init() {
         for note in [DictationBridge.Note.start, .stop, .cancel] {
@@ -127,30 +129,79 @@ final class DictationService: ObservableObject {
         setState(.idle)
     }
 
-    /// While recording, keeps re-transcribing what has been said so far and hands
-    /// it to the keyboard, so the words appear as you speak. Each pass starts
-    /// only after the previous one finished, so a slow model just updates less often.
+    /// While recording, keeps transcribing what has been said and hands it to the
+    /// keyboard, so the words appear as you speak. Each pass starts only after the
+    /// previous one finished, so a slow model just updates less often. Speech
+    /// older than a few seconds is frozen at a pause, so a pass never has to
+    /// re-hear more than the last stretch however long the dictation runs.
     private func startLivePreview() {
         liveTask?.cancel()
+        liveNote = nil
+        // Clear the last recording's text so the keyboard cannot mistake it for this one.
+        DictationBridge.publish(partial: "", session: UUID().uuidString)
+        guard Prefs.live else { liveNote = "live: off in the app"; return }
         // Not for API engines: every pass would be a paid upload.
-        guard Prefs.live, Prefs.currentEngine != .api else { return }
+        guard Prefs.currentEngine != .api else { liveNote = "live: not used with an API key"; return }
+        liveNote = "live: waiting for speech"
         let session = UUID().uuidString
+        let rate = Int(AudioRecorder.sampleRate)
         liveTask = Task { [weak self] in
-            var transcribed = 0
+            var frozenText = ""
+            var windowStart = 0
+            var heard = 0
+            var passes = 0
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 600_000_000)
+                try? await Task.sleep(nanoseconds: 500_000_000)
                 guard let service = self, !Task.isCancelled, service.state == .recording else { return }
                 let samples = service.recorder.snapshot()
-                // Wait for at least half a second of new audio, more as the recording grows.
-                let needed = max(Int(AudioRecorder.sampleRate * 0.5), samples.count / 20)
-                guard samples.count - transcribed >= needed else { continue }
-                transcribed = samples.count
-                guard let text = try? await TranscriptionPipeline.raw(samples), !text.isEmpty,
-                      !Task.isCancelled, service.state == .recording else { continue }
-                DictationBridge.publish(partial: text, session: session)
-                DictationBridge.post(.partial)
+                // Models need about a second of audio; then wait for half a second more each time.
+                guard samples.count - windowStart >= rate, samples.count - heard >= rate / 2 else { continue }
+                heard = samples.count
+
+                // Freeze everything before a pause once the open stretch gets long.
+                if samples.count - windowStart > rate * 10 {
+                    let cut = DictationService.quietPoint(samples, from: windowStart + rate * 4, to: samples.count - rate * 2)
+                    if let head = try? await TranscriptionPipeline.raw(Array(samples[windowStart..<cut])), !head.isEmpty {
+                        frozenText += (frozenText.isEmpty ? "" : " ") + head
+                    }
+                    windowStart = cut
+                    guard !Task.isCancelled, service.state == .recording else { return }
+                }
+
+                let began = Date()
+                do {
+                    let tail = try await TranscriptionPipeline.raw(Array(samples[windowStart...]))
+                    passes += 1
+                    let ms = Int(Date().timeIntervalSince(began) * 1000)
+                    guard !Task.isCancelled, service.state == .recording else { return }
+                    service.liveNote = "live: \(passes) passes, \(ms) ms"
+                    let text = frozenText + (frozenText.isEmpty || tail.isEmpty ? "" : " ") + tail
+                    guard !text.isEmpty else { continue }
+                    DictationBridge.publish(partial: text, session: session)
+                    DictationBridge.post(.partial)
+                } catch {
+                    service.liveNote = "live failed: \(error.localizedDescription)"
+                }
             }
         }
+    }
+
+    /// The quietest tenth of a second in a range: the best place to split speech.
+    private static func quietPoint(_ samples: [Float], from: Int, to: Int) -> Int {
+        let frame = Int(AudioRecorder.sampleRate / 10)
+        var best = from
+        var bestEnergy = Float.infinity
+        var start = from
+        while start + frame <= to {
+            var energy: Float = 0
+            for i in start..<(start + frame) { energy += samples[i] * samples[i] }
+            if energy < bestEnergy {
+                bestEnergy = energy
+                best = start + frame / 2
+            }
+            start += frame / 2
+        }
+        return best
     }
 
     func endSession() {
@@ -199,7 +250,8 @@ final class DictationService: ObservableObject {
 
     private func publishStatus(alive: Bool) {
         DictationBridge.status = DictationStatus(
-            state: state, error: lastError, heartbeat: alive ? Date() : .distantPast)
+            state: state, error: lastError, heartbeat: alive ? Date() : .distantPast,
+            live: state == .recording ? liveNote : nil)
     }
 
     private func fail(_ error: Error) {

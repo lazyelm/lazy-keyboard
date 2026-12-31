@@ -23,6 +23,11 @@ final class DictationOverlay: UIView {
         didSet { if mode != oldValue { render() } }
     }
 
+    /// Extra line under "Listening", used for diagnostics.
+    var note: String? {
+        didSet { if note != oldValue, mode == .listening { render() } }
+    }
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.13, alpha: 1) : UIColor(white: 0.84, alpha: 1) }
@@ -36,6 +41,8 @@ final class DictationOverlay: UIView {
         statusLabel.font = .systemFont(ofSize: 16, weight: .medium)
         statusLabel.textColor = .label
         statusLabel.numberOfLines = 2
+        statusLabel.adjustsFontSizeToFitWidth = true
+        statusLabel.minimumScaleFactor = 0.6
         addSubview(statusLabel)
 
         stopButton.setImage(UIImage(systemName: "stop.fill",
@@ -82,7 +89,7 @@ final class DictationOverlay: UIView {
             statusLabel.text = "Starting dictation…"
             spinner.startAnimating()
         case .listening:
-            statusLabel.text = "Listening — tap to finish"
+            statusLabel.text = "Listening — tap to finish" + (note.map { "\n" + $0 } ?? "")
             stopButton.isHidden = false
             pulse.isHidden = false
             pulse.transform = .identity

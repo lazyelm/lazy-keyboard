@@ -1,4 +1,5 @@
 import UIKit
+import os
 
 final class KeyboardViewController: UIInputViewController {
     private var settings = KeyboardSettings.load()
@@ -37,7 +38,10 @@ final class KeyboardViewController: UIInputViewController {
     private var pollTimer: Timer?
     /// iOS keeps old keyboard instances alive after you switch keyboards or apps.
     /// Only the one on screen may react to dictation, or a hidden one swallows the text.
-    private var onScreen = false
+    /// The keyboard the user is looking at. iOS keeps old instances alive and does
+    /// not reliably tell one when it comes back, so anything that proves this one
+    /// is in use (appearing, a touch, a text change) claims the role.
+    private static weak var active: KeyboardViewController?
     private var predictions: [String] = []
     /// Live dictation: the recording being typed out, and exactly what this
     /// keyboard has put in the text field for it so far.
@@ -54,6 +58,7 @@ final class KeyboardViewController: UIInputViewController {
     /// Spell checker used only on the worker queue.
     private let backgroundChecker = UITextChecker()
     private let debugLabel = UILabel()
+    private static let processStart = Date()
     private var observers: [NSObjectProtocol] = []
 
     private let barHeight: CGFloat = 42
@@ -63,6 +68,7 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        _ = KeyboardViewController.processStart
         suggestionBar.delegate = self
         keyboardView.delegate = self
         overlay.onStop = { [weak self] in self?.stopDictation() }
@@ -107,7 +113,10 @@ final class KeyboardViewController: UIInputViewController {
         ])
         keyboardView.onStats = { [weak self] s in
             guard let self, !self.debugLabel.isHidden else { return }
-            self.debugLabel.text = "touches \(s.down)  typed \(s.typed)  cancelled \(s.cancelled)  slid \(s.slid)  missed \(s.missed)"
+            // "up" restarts from zero if iOS killed and relaunched the keyboard.
+            let up = Int(Date().timeIntervalSince(KeyboardViewController.processStart))
+            let free = os_proc_available_memory() / 1_048_576
+            self.debugLabel.text = "touch \(s.down) typed \(s.typed) cancel \(s.cancelled) miss \(s.missed) · up \(up)s · \(free)MB free"
         }
 
         rebuildKeys()
@@ -133,23 +142,30 @@ final class KeyboardViewController: UIInputViewController {
         rebuildKeys()
         syncWordFromContext()
         updateAutoShift()
-        onScreen = true
+        becomeActive()
         syncDictation()
+    }
+
+    private func becomeActive() {
+        KeyboardViewController.active = self
         // Cross-process notifications can be missed while suspended, so also poll.
-        pollTimer?.invalidate()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            self?.syncDictation()
+        if pollTimer == nil {
+            pollTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                self?.syncDictation()
+            }
         }
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        becomeActive()
         releaseEdgeTouches()
         haptic.prepare()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if view.window != nil { becomeActive() }
         releaseEdgeTouches()
     }
 
@@ -165,7 +181,6 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        onScreen = false
         pollTimer?.invalidate()
         pollTimer = nil
     }
@@ -177,6 +192,7 @@ final class KeyboardViewController: UIInputViewController {
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        becomeActive()
         // iOS also reports our own keystrokes here, a moment late. Re-reading the
         // text then can see a stale copy and lose track of the word being typed.
         guard Date().timeIntervalSince(lastOwnEdit) > 0.4 else { return }
@@ -230,7 +246,7 @@ final class KeyboardViewController: UIInputViewController {
                   let lexicon = Lexicon(contentsOf: url) else { return }
             let corrector = Autocorrector(lexicon: lexicon)
             if let pairs = Bundle.main.url(forResource: "bigrams", withExtension: "bin"),
-               let data = try? Data(contentsOf: pairs) {
+               let data = try? Data(contentsOf: pairs, options: .alwaysMapped) {
                 corrector.bigrams = BigramModel(data: data, wordCount: lexicon.words.count)
             }
             DispatchQueue.main.async {
@@ -369,8 +385,13 @@ final class KeyboardViewController: UIInputViewController {
         }
         // Second opinion from the system spell checker for what our engine let
         // through. Only when the word is finished: it is too slow for every key.
-        guard committing, word.count >= 3, !systemKnows(word) else { return nil }
-        if result.typedIsKnown { return result.alternative }
+        guard committing, word.count >= 3 else { return nil }
+        if result.typedIsKnown {
+            // Only from what the background check already found. Asking the system
+            // checker here, for every word typed, froze the keyboard at each space.
+            return systemKnownCache[word] == false ? result.alternative : nil
+        }
+        guard !systemKnows(word) else { return nil }
         return word.count >= 4 ? systemGuess(word) : nil
     }
 
@@ -523,7 +544,7 @@ final class KeyboardViewController: UIInputViewController {
                                             previous: before.previous, twoBack: before.twoBack)
             // Ask the system spell checker here, off the main thread.
             var known: Bool?
-            if word.count >= 3, result.autocorrect != nil, !result.typedIsKnown {
+            if word.count >= 3, result.typedIsKnown ? result.alternative != nil : true {
                 let range = NSRange(location: 0, length: word.utf16.count)
                 known = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0,
                                                       wrap: false, language: "en_US").location == NSNotFound
@@ -576,6 +597,7 @@ final class KeyboardViewController: UIInputViewController {
             flash("Keyboard can't reach the app's shared storage (\(AppGroup.identifier))")
             return
         }
+        becomeActive()
         commitWord()
         if DictationBridge.status.sessionAlive {
             overlay.mode = .starting
@@ -615,19 +637,27 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func syncDictation() {
-        guard hasFullAccess, onScreen, view.window != nil else { return }
+        guard hasFullAccess, KeyboardViewController.active === self, view.window != nil else { return }
         let status = DictationBridge.status
         if status.sessionAlive {
             switch status.state {
             case .recording:
                 startTimeout?.invalidate()
                 overlay.mode = .listening
-                if let partial = DictationBridge.partial {
+                let partial = DictationBridge.partial
+                if let partial, !partial.text.isEmpty {
                     if liveSession != partial.session {
                         endLive()
                         liveSession = partial.session
                     }
                     replaceLive(with: partial.text)
+                }
+                if settings.touchDebug {
+                    let kb = liveBroken ? "kb stopped: text changed"
+                        : "kb \(partial?.text.count ?? 0) seen, \(liveInserted.count) typed"
+                    overlay.note = (status.live ?? "live: no report from app") + " · " + kb
+                } else {
+                    overlay.note = nil
                 }
                 return
             case .transcribing:
@@ -771,6 +801,7 @@ extension KeyboardViewController: KeyboardViewDelegate {
     }
 
     func keyboardViewDidTouchDown(_ view: KeyboardView) {
+        becomeActive()
         if settings.haptics, hasFullAccess { haptic.impactOccurred() }
     }
 

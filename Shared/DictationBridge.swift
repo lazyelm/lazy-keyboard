@@ -12,6 +12,8 @@ struct DictationStatus: Codable {
     var error: String?
     /// Rewritten every second while the app's microphone session is running.
     var heartbeat: Date = .distantPast
+    /// How the live preview is doing, for the diagnostics display.
+    var live: String?
 
     var sessionAlive: Bool { abs(Date().timeIntervalSince(heartbeat)) < 3 }
 }

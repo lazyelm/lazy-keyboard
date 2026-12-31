@@ -143,7 +143,7 @@ struct ContentView: View {
             Toggle("Auto-capitalize", isOn: $keyboard.autoCapitalize)
             Toggle("Double-space for period", isOn: $keyboard.doubleSpacePeriod)
             Toggle("Haptic feedback", isOn: $keyboard.haptics)
-            Toggle("Show touch counter", isOn: $keyboard.touchDebug)
+            Toggle("Show diagnostics", isOn: $keyboard.touchDebug)
         }
     }
 

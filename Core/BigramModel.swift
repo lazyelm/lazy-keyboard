@@ -42,37 +42,48 @@ public final class BigramModel: @unchecked Sendable {
     /// Reads the table written by Scripts/build_bigrams.py. Fails if it was built
     /// for a dictionary of a different size.
     public init?(data: Data, wordCount: Int) {
-        let bytes = [UInt8](data)
-        func u32(_ at: Int) -> UInt32 {
-            UInt32(bytes[at]) | UInt32(bytes[at + 1]) << 8 | UInt32(bytes[at + 2]) << 16 | UInt32(bytes[at + 3]) << 24
+        // Read in place: copying the file first would double the memory needed
+        // while loading, and keyboards get very little.
+        var k: [UInt32] = []
+        var c: [Float] = []
+        var tc: [UInt32] = []
+        var tn: [UInt16] = []
+        var tv: [Float] = []
+        let ok: Bool = data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Bool in
+            func u8(_ at: Int) -> UInt8 { raw[at] }
+            func u32(_ at: Int) -> UInt32 {
+                UInt32(raw[at]) | UInt32(raw[at + 1]) << 8 | UInt32(raw[at + 2]) << 16 | UInt32(raw[at + 3]) << 24
+            }
+            // "LKB2"
+            guard raw.count >= 16, u8(0) == 76, u8(1) == 75, u8(2) == 66, u8(3) == 50,
+                  Int(u32(4)) == wordCount else { return false }
+            let n = Int(u32(8))
+            let m = Int(u32(12))
+            guard n > 0, raw.count >= 16 + n * 5 + m * 7 else { return false }
+            var scale = [Float](repeating: 0, count: 256)
+            for q in 0..<256 { scale[q] = Float(exp(Double(q) / 8)) }
+            k = [UInt32](repeating: 0, count: n)
+            c = [Float](repeating: 0, count: n)
+            for i in 0..<n {
+                k[i] = u32(16 + i * 4)
+                c[i] = scale[Int(u8(16 + n * 4 + i))]
+            }
+            let base = 16 + n * 5
+            tc = [UInt32](repeating: 0, count: m)
+            tn = [UInt16](repeating: 0, count: m)
+            tv = [Float](repeating: 0, count: m)
+            for i in 0..<m {
+                tc[i] = u32(base + i * 4)
+                let at = base + m * 4 + i * 2
+                tn[i] = UInt16(u8(at)) | UInt16(u8(at + 1)) << 8
+                tv[i] = scale[Int(u8(base + m * 6 + i))]
+            }
+            return true
         }
-        // "LKB2"
-        guard bytes.count >= 16, bytes[0] == 76, bytes[1] == 75, bytes[2] == 66, bytes[3] == 50,
-              Int(u32(4)) == wordCount else { return nil }
-        let n = Int(u32(8))
-        let m = Int(u32(12))
-        guard n > 0, bytes.count >= 16 + n * 5 + m * 7 else { return nil }
-        var scale = [Float](repeating: 0, count: 256)
-        for q in 0..<256 { scale[q] = Float(exp(Double(q) / 8)) }
-        var k = [UInt32](repeating: 0, count: n)
-        var c = [Float](repeating: 0, count: n)
-        for i in 0..<n {
-            k[i] = u32(16 + i * 4)
-            c[i] = scale[Int(bytes[16 + n * 4 + i])]
-        }
+        guard ok else { return nil }
         keys = k
         counts = c
         rowTotals = BigramModel.totals(k, c)
-        let base = 16 + n * 5
-        var tc = [UInt32](repeating: 0, count: m)
-        var tn = [UInt16](repeating: 0, count: m)
-        var tv = [Float](repeating: 0, count: m)
-        for i in 0..<m {
-            tc[i] = u32(base + i * 4)
-            let at = base + m * 4 + i * 2
-            tn[i] = UInt16(bytes[at]) | UInt16(bytes[at + 1]) << 8
-            tv[i] = scale[Int(bytes[base + m * 6 + i])]
-        }
         tripleContexts = tc
         tripleNexts = tn
         tripleCounts = tv

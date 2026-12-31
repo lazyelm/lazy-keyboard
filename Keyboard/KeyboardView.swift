@@ -206,6 +206,7 @@ final class KeyboardView: UIView {
         var index: Int
         var start: CGPoint
         var began = Date()
+        var upper = false
         var last: CGPoint
         var committed = false
         var cursorMode = false
@@ -279,12 +280,17 @@ final class KeyboardView: UIView {
             }
             let id = ObjectIdentifier(touch)
             tracks[id] = Track(index: index, start: p, last: p)
+            tracks[id]?.upper = shiftState != .off
             cells[index].isPressed = true
             delegate?.keyboardViewDidTouchDown(self)
 
             switch frames[index].key.kind {
             case .character:
+                // Typed the moment the finger lands. Waiting for it to lift made
+                // the keyboard feel late and lost the letter whenever iOS did not
+                // report the lift cleanly.
                 showPreview(for: index)
+                commit(id, at: p)
                 scheduleLongPress(id)
             case .backspace:
                 commit(id, at: nil)
@@ -300,7 +306,7 @@ final class KeyboardView: UIView {
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             let id = ObjectIdentifier(touch)
-            guard var track = tracks[id], !track.committed, track.index < frames.count else { continue }
+            guard var track = tracks[id], track.index < frames.count else { continue }
             let p = touch.location(in: self)
             track.last = p
 
@@ -308,6 +314,10 @@ final class KeyboardView: UIView {
                 let x = p.x - alternatesView.frame.minX
                 let i = Int(x / alternatesView.cellWidth)
                 alternatesView.selected = max(0, min(alternatesView.items.count - 1, i))
+                tracks[id] = track
+                continue
+            }
+            guard !track.committed else {
                 tracks[id] = track
                 continue
             }
@@ -358,8 +368,11 @@ final class KeyboardView: UIView {
             if track.showingAlternates {
                 let items = alternatesView.items
                 let choice = items.indices.contains(alternatesView.selected) ? items[alternatesView.selected] : nil
+                let changed = alternatesView.selected != 0
                 finish(id)
-                if let choice {
+                // The plain letter is already typed; swap it for the chosen variant.
+                if let choice, changed {
+                    delegate?.keyboardView(self, didCommit: Key(.backspace), at: nil)
                     delegate?.keyboardView(self, didCommit: Key(.character(choice)), at: nil)
                 }
                 continue
@@ -419,7 +432,8 @@ final class KeyboardView: UIView {
         guard let track = tracks.removeValue(forKey: id) else { return }
         if track.index < cells.count { cells[track.index].isPressed = false }
         if track.index < frames.count, frames[track.index].key.kind == .backspace { stopRepeat() }
-        hidePopups()
+        // A newer finger may already be showing its own key; leave that alone.
+        if tracks.isEmpty || track.showingAlternates { hidePopups() }
     }
 
     private func cancelAllTracks() {
@@ -465,11 +479,11 @@ final class KeyboardView: UIView {
     }
 
     private func showAlternates(_ id: ObjectIdentifier) {
-        guard var track = tracks[id], !track.committed, track.index < frames.count,
+        guard var track = tracks[id], !track.showingAlternates, track.index < frames.count,
               let base = frames[track.index].key.character else { return }
         let extra = LayoutEngine.alternates(for: base)
         guard !extra.isEmpty else { return }
-        let upper = base.first?.isLetter == true && shiftState != .off
+        let upper = base.first?.isLetter == true && track.upper
         let items = ([base] + extra).map { upper ? $0.uppercased() : $0 }
         let f = frames[track.index].frame
         let size = alternatesView.show(items, height: f.height + 4)
