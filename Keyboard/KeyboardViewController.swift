@@ -143,6 +143,8 @@ final class KeyboardViewController: UIInputViewController {
     private var lastAutocorrect: (original: String, replacement: String)?
     /// The last word autocorrect changed, as it was typed, and when.
     private var recentFix: (typed: String, date: Date)?
+    /// A "." was typed straight after a word, and only letters since.
+    private var dotJoin = false
     private var systemKnownCache: [String: Bool] = [:]
     /// Words kept exactly as typed. A new key: the old list filled up with typos
     /// that were learned whenever a correction was undone.
@@ -555,9 +557,11 @@ final class KeyboardViewController: UIInputViewController {
             currentTouches.append(point)
             if shift == .on { shift = .off }
         } else {
+            let afterWord = currentWord.count >= 2
             commitWord()
             textDocumentProxy.insertText(s)
             log(s)
+            dotJoin = s == "." && afterWord
         }
         afterEdit()
     }
@@ -646,6 +650,12 @@ final class KeyboardViewController: UIInputViewController {
         }
         guard let result = evaluated else { return }
         let target = autocorrectTarget(result, for: currentWord, committing: true)
+        // "the.quick": the "." was meant as a space.
+        if dotJoin, periodWasSpace(before: currentWord, known: target != nil || result.typedIsKnown) {
+            for _ in 0...currentWord.count { textDocumentProxy.deleteBackward() }
+            textDocumentProxy.insertText(" " + currentWord)
+            log("[.>_]")
+        }
         // Typed again exactly as before, right after being corrected: it was
         // meant. Leave it alone, now and from here on.
         if target != nil, let recent = recentFix, recent.typed == currentWord.lowercased(),
@@ -746,7 +756,35 @@ final class KeyboardViewController: UIInputViewController {
         UserDefaults.standard.set(Array(learnedWords), forKey: "learnedWords2")
     }
 
+    /// A dictionary word used often enough that it is probably finished.
+    private func isCommonWord(_ word: String) -> Bool {
+        guard word.count >= 2 || word.lowercased() == "a" || word == "I", let lexicon,
+              let i = lexicon.index(of: word.lowercased()) else { return false }
+        return lexicon.counts[i] / lexicon.total >= 1e-5
+    }
+
+    /// "word.word" typed with no space, where the "." was a space-bar miss.
+    private func periodWasSpace(before word: String, known: Bool) -> Bool {
+        guard known, word.count >= 2, !KeyboardViewController.dotSuffixes.contains(word.lowercased()) else { return false }
+        switch textDocumentProxy.keyboardType {
+        case .URL, .emailAddress, .webSearch, .numbersAndPunctuation, .decimalPad: return false
+        default: break
+        }
+        let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        guard before.hasSuffix("." + word),
+              let token = before.split(whereSeparator: { $0 == " " || $0 == "\n" }).last else { return false }
+        // One dot between two runs of letters: not an address, a path or "e.g.".
+        return token.filter({ $0 == "." }).count == 1 && token.allSatisfy { $0.isLetter || $0 == "." || $0 == "'" }
+    }
+
+    private static let dotSuffixes: Set<String> = [
+        "com", "org", "net", "edu", "gov", "io", "co", "uk", "us", "ai", "app", "dev", "me", "tv", "info", "biz",
+        "html", "htm", "php", "js", "ts", "css", "py", "md", "txt", "pdf", "doc", "docx", "xls", "xlsx", "jpg",
+        "jpeg", "png", "gif", "zip", "exe", "json", "xml", "csv", "swift", "log", "mp3", "mp4",
+    ]
+
     private func resetWord() {
+        dotJoin = false
         currentWord = ""
         currentTouches = []
         suppressAutocorrect = false
@@ -818,8 +856,10 @@ final class KeyboardViewController: UIInputViewController {
         let word = currentWord
         if settings.smartTouch, page == .letters {
             keyboardView.letterPriors = lexicon?.nextLetterPriors(prefix: word) ?? [:]
+            keyboardView.wordComplete = isCommonWord(word)
         } else {
             keyboardView.letterPriors = [:]
+            keyboardView.wordComplete = false
         }
         keyboardView.midWord = !word.isEmpty
         guard settings.suggestions || settings.autocorrect else {

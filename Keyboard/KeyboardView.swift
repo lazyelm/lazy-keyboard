@@ -176,6 +176,8 @@ final class KeyboardView: UIView {
     var letterPriors: [Character: Double] = [:]
     /// A word is in progress, so digits and symbols need a deliberate hit.
     var midWord = false
+    /// What has been typed so far is already a common word.
+    var wordComplete = false
     var showPopups = true
     /// Touches are fed in by the controller's catch-all listener instead.
     var externalTouches = false
@@ -307,7 +309,8 @@ final class KeyboardView: UIView {
             let p = touch.location(in: self)
             stats.down += 1
             if frames.count != cells.count { layoutIfNeeded() }
-            guard let index = resolver.resolve(point: p, frames: frames, priors: letterPriors, midWord: midWord),
+            guard let index = resolver.resolve(point: p, frames: frames, priors: letterPriors, midWord: midWord,
+                                               wordComplete: wordComplete),
                   index < cells.count else {
                 stats.missed += 1
                 onEvent?("d:MISS(\(Int(p.x)),\(Int(p.y)))")
@@ -391,7 +394,8 @@ final class KeyboardView: UIView {
                 let home = frames[track.index].frame
                 let slack = home.width * 0.3
                 if !home.insetBy(dx: -slack, dy: -slack).contains(p),
-                   let index = resolver.resolve(point: p, frames: frames, priors: letterPriors, midWord: midWord),
+                   let index = resolver.resolve(point: p, frames: frames, priors: letterPriors, midWord: midWord,
+                                               wordComplete: wordComplete),
                    index != track.index, index < cells.count, frames[index].key.character != nil {
                     stats.slid += 1
                     onEvent?("slide:\(name(index))")

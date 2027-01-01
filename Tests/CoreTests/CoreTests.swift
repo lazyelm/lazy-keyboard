@@ -246,6 +246,23 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(kind(CGPoint(x: m.frame.midX, y: m.frame.midY), ["m": 0.001]), .character("m"))
     }
 
+    func testSpaceBarMissOnALetterAfterAFinishedWord() {
+        let resolver = TouchResolver()
+        let b = frames.first { $0.key.character == "b" }!
+        let low = CGPoint(x: b.frame.midX, y: b.frame.minY + 0.8 * b.frame.height)
+        let high = CGPoint(x: b.frame.midX, y: b.frame.minY + 0.2 * b.frame.height)
+        func kind(_ p: CGPoint, _ prior: Double, done: Bool) -> KeyKind {
+            frames[resolver.resolve(point: p, frames: frames, priors: ["b": prior], midWord: true,
+                                    wordComplete: done)!].key.kind
+        }
+        // "quick" + a low tap on B, which no word continues with: a space.
+        XCTAssertEqual(kind(low, 0.001, done: true), .space)
+        // Not when B carries the word on, the word is unfinished, or the tap is high.
+        XCTAssertEqual(kind(low, 0.3, done: true), .character("b"))
+        XCTAssertEqual(kind(low, 0.001, done: false), .character("b"))
+        XCTAssertEqual(kind(high, 0.001, done: true), .character("b"))
+    }
+
     func testLearnedAimMovesTheKey() {
         var resolver = TouchResolver()
         let o = frames.first { $0.key.character == "o" }!

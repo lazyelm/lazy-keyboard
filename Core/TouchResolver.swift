@@ -23,6 +23,11 @@ public struct TouchResolver: Sendable {
     /// Share of the letter beside delete, from its right edge, that deletes.
     public var deleteReach: CGFloat = 0.1
     public var deleteReachUnlikely: CGFloat = 0.25
+    /// After a finished word, a letter above the space bar that would not carry
+    /// the word on is a space-bar miss: below this share of its prior it types a
+    /// space, when the touch is lower on the key than `spaceLetterDepth`.
+    public var spaceLetterPrior: Double = 0.02
+    public var spaceLetterDepth: CGFloat = 0.4
     /// Where this person really lands on each letter, as a shift of the key's
     /// centre in fractions of a key. Empty: keys are aimed at their middles.
     public var aim: [Character: CGPoint] = [:]
@@ -34,11 +39,13 @@ public struct TouchResolver: Sendable {
 
     /// `midWord`: a word is being typed, so digits and symbols are unlikely and
     /// must be hit deliberately.
+    /// `wordComplete`: what has been typed so far is already a common word.
     public func resolve(point: CGPoint, frames: [KeyFrame], priors: [Character: Double],
-                        midWord: Bool = false) -> Int? {
+                        midWord: Bool = false, wordComplete: Bool = false) -> Int? {
         guard let hit = nearest(point, frames) else { return nil }
         if plain { return hit }
-        if let neighbour = favoured(over: hit, at: point, frames: frames, priors: priors) { return neighbour }
+        if let neighbour = favoured(over: hit, at: point, frames: frames, priors: priors,
+                                    wordComplete: wordComplete) { return neighbour }
         guard frames[hit].key.character != nil else { return hit }
 
         // Reaching for the top letter row and landing on the number row is far
@@ -116,9 +123,11 @@ public struct TouchResolver: Sendable {
     /// short of it. The common key takes the near part of its neighbour:
     ///  - space takes the left half of the "." (or ",") key beside it;
     ///  - delete takes the right edge of the letter beside it, and more of it
-    ///    when that letter would not continue any word being typed.
+    ///    when that letter would not continue any word being typed;
+    ///  - space takes the lower part of the letters above it (V, B, N...) when a
+    ///    word has just been finished and that letter would not carry it on.
     private func favoured(over hit: Int, at p: CGPoint, frames: [KeyFrame],
-                          priors: [Character: Double]) -> Int? {
+                          priors: [Character: Double], wordComplete: Bool) -> Int? {
         let f = frames[hit]
         guard let s = f.key.character, s.count == 1, let c = s.first else { return nil }
         if c == "." || c == ",", hit > 0, frames[hit - 1].row == f.row, frames[hit - 1].key.kind == .space {
@@ -129,7 +138,13 @@ public struct TouchResolver: Sendable {
             // With no word model to go on, the letter keeps nearly all of its key.
             let unlikely = !priors.isEmpty && (priors[c] ?? 0) < 0.03
             let reach = unlikely ? deleteReachUnlikely : deleteReach
-            return p.x > f.frame.maxX - reach * f.frame.width ? hit + 1 : nil
+            if p.x > f.frame.maxX - reach * f.frame.width { return hit + 1 }
+        }
+        if c.isLetter, wordComplete, (priors[s.lowercased().first ?? c] ?? 0) < spaceLetterPrior,
+           p.y > f.frame.minY + spaceLetterDepth * f.frame.height,
+           let below = nearest(CGPoint(x: p.x, y: f.frame.maxY + 1), frames),
+           frames[below].key.kind == .space {
+            return below
         }
         return nil
     }
