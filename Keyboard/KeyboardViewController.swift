@@ -174,6 +174,15 @@ final class KeyboardViewController: UIInputViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         _ = KeyboardViewController.processStart
+        // iOS only hands a keyboard the touches that land on something it has
+        // drawn. Fully clear areas (the gaps between keys) let the tap fall through
+        // to the app behind, so it never arrives. A faint fill, too weak to see,
+        // makes the whole keyboard count.
+        let catcher = UIColor(white: 0.5, alpha: 0.02)
+        view.backgroundColor = catcher
+        view.isOpaque = false
+        keyboardView.backgroundColor = catcher
+        suggestionBar.backgroundColor = catcher
         suggestionBar.delegate = self
         keyboardView.delegate = self
         overlay.onStop = { [weak self] in self?.stopDictation() }
