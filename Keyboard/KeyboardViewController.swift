@@ -1,4 +1,5 @@
 import UIKit
+import AudioToolbox
 import os
 
 final class KeyboardViewController: UIInputViewController {
@@ -63,8 +64,47 @@ final class KeyboardViewController: UIInputViewController {
     /// space, "<" is delete, "[was>now]" is a correction.
     private var keyLog = ""
 
+    /// Diagnostics: every touch, insert and delete with timing, pasted into the
+    /// text field by holding the mic button.
+    private var events: [String] = []
+    private var lastEvent = ProcessInfo.processInfo.systemUptime
+
+    private func record(_ entry: String) {
+        guard settings.touchDebug else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        events.append("\(Int((now - lastEvent) * 1000)) \(entry)")
+        lastEvent = now
+        if events.count > 500 { events.removeFirst(events.count - 500) }
+    }
+
+    /// Checks the app really holds the word this keyboard thinks it typed.
+    private func checkSync() {
+        guard settings.touchDebug, !currentWord.isEmpty else { return }
+        let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        if !before.hasSuffix(currentWord) {
+            record("!APP-HAS:\"\(before.suffix(12))\" KB-TYPED:\"\(currentWord)\"")
+        }
+    }
+
+    private func pasteReport() {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let free = os_proc_available_memory() / 1_048_576
+        let up = Int(Date().timeIntervalSince(KeyboardViewController.processStart))
+        let text = "[LK \(version) | \(statsLine) | up \(up)s \(free)MB | lexicon \(corrector == nil ? "no" : "yes")]\n"
+            + events.joined(separator: "\n") + "\n[end]"
+        events.removeAll()
+        commitWord()
+        textDocumentProxy.insertText("\n" + text + "\n")
+        resetWord()
+    }
+
+    private func click(_ sound: SystemSoundID) {
+        if settings.keySounds, hasFullAccess { AudioServicesPlaySystemSound(sound) }
+    }
+
     private func log(_ entry: String) {
         guard settings.touchDebug else { return }
+        record("  ins " + entry)
         keyLog = String((keyLog + entry).suffix(46))
         renderDebug()
     }
@@ -130,6 +170,7 @@ final class KeyboardViewController: UIInputViewController {
             debugLabel.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -8),
             debugLabel.bottomAnchor.constraint(equalTo: suggestionBar.bottomAnchor, constant: 1),
         ])
+        keyboardView.onEvent = { [weak self] entry in self?.record(entry) }
         keyboardView.onStats = { [weak self] s in
             guard let self, !self.debugLabel.isHidden else { return }
             // "up" restarts from zero if iOS killed and relaunched the keyboard.
@@ -159,6 +200,16 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillAppear(animated)
         settings = KeyboardSettings.load()
         debugLabel.isHidden = !settings.touchDebug
+        keyboardView.resolver.plain = !settings.smartTouch
+        keyboardView.showPopups = settings.keyPopups
+        keyboardView.allowAlternates = settings.longPressAccents
+        keyboardView.allowCursor = settings.spaceCursor
+        // Kept while diagnostics is on: holding it pastes the touch log.
+        suggestionBar.showsMic = settings.dictation || settings.touchDebug
+        if !settings.dictation {
+            pollTimer?.invalidate()
+            pollTimer = nil
+        }
         rebuildKeys()
         syncWordFromContext()
         updateAutoShift()
@@ -169,7 +220,7 @@ final class KeyboardViewController: UIInputViewController {
     private func becomeActive() {
         KeyboardViewController.active = self
         // Cross-process notifications can be missed while suspended, so also poll.
-        if pollTimer == nil {
+        if pollTimer == nil, settings.dictation {
             pollTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
                 self?.syncDictation()
             }
@@ -193,6 +244,7 @@ final class KeyboardViewController: UIInputViewController {
     /// a system swipe, which makes the outer keys (q, a, p, l, shift) lag or
     /// miss quick taps. Ask for those touches immediately.
     private func releaseEdgeTouches() {
+        guard settings.edgeTouchFix else { return }
         view.window?.gestureRecognizers?.forEach {
             $0.delaysTouchesBegan = false
             $0.cancelsTouchesInView = false
@@ -216,6 +268,7 @@ final class KeyboardViewController: UIInputViewController {
         // iOS also reports our own keystrokes here, a moment late. Re-reading the
         // text then can see a stale copy and lose track of the word being typed.
         guard Date().timeIntervalSince(lastOwnEdit) > 0.4 else { return }
+        record("  textDidChange")
         syncWordFromContext()
         updateAutoShift()
         keyboardView.returnTitle = returnTitle
@@ -293,6 +346,7 @@ final class KeyboardViewController: UIInputViewController {
     private func typeCharacter(_ s: String, at point: CGPoint?) {
         lastAutocorrect = nil
         let isLetter = s.first?.isLetter == true
+        checkSync()
         if isLetter || (s == "'" && !currentWord.isEmpty) {
             let out = (isLetter && shift != .off) ? s.uppercased() : s
             textDocumentProxy.insertText(out)
@@ -309,7 +363,8 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func typeSpace() {
-        let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        checkSync()
+        let before = settings.doubleSpacePeriod ? (textDocumentProxy.documentContextBeforeInput ?? "") : ""
         let quick = Date().timeIntervalSince(lastSpace) < 1.0
         if settings.doubleSpacePeriod, currentWord.isEmpty, quick, before.hasSuffix(" "), !before.hasSuffix("  "),
            let previous = before.dropLast().last, previous.isLetter || previous.isNumber || ")\"'".contains(previous) {
@@ -340,6 +395,7 @@ final class KeyboardViewController: UIInputViewController {
                 // Undo the correction and remember the word as intentional.
                 for _ in 0..<(last.replacement.count + 1) { textDocumentProxy.deleteBackward() }
                 textDocumentProxy.insertText(last.original)
+                record("  undo-correction \(last.replacement)>\(last.original)")
                 currentWord = last.original
                 currentTouches = Array(repeating: nil, count: last.original.count)
                 suppressAutocorrect = true
@@ -373,6 +429,7 @@ final class KeyboardViewController: UIInputViewController {
             count += 1
         }
         for _ in 0..<max(1, count) { textDocumentProxy.deleteBackward() }
+        record("  delete-word \(max(1, count))")
         resetWord()
         afterEdit()
     }
@@ -406,12 +463,12 @@ final class KeyboardViewController: UIInputViewController {
             // Changing only case or adding an apostrophe ("im" -> "I'm") is always safe;
             // otherwise leave alone words the system dictionary knows (names, slang).
             let plain = fix.lowercased().replacingOccurrences(of: "'", with: "")
-            if plain != lower, word.count > 2, systemKnows(word) { return nil }
+            if plain != lower, word.count > 2, settings.systemSpellCheck, systemKnows(word) { return nil }
             return fix
         }
         // Second opinion from the system spell checker for what our engine let
         // through. Only when the word is finished: it is too slow for every key.
-        guard committing, word.count >= 3 else { return nil }
+        guard committing, word.count >= 3, settings.systemSpellCheck else { return nil }
         if result.typedIsKnown {
             // Only from what the background check already found. Asking the system
             // checker here, for every word typed, froze the keyboard at each space.
@@ -550,6 +607,14 @@ final class KeyboardViewController: UIInputViewController {
             keyboardView.letterPriors = [:]
         }
         keyboardView.midWord = !word.isEmpty
+        guard settings.suggestions || settings.autocorrect else {
+            // Nothing to work out: no reading the text field, no background work.
+            pending = nil
+            pendingWord = ""
+            predictions = []
+            suggestionBar.items = []
+            return
+        }
         let before = previousWords()
         guard let corrector, !word.isEmpty else {
             pending = nil
@@ -563,6 +628,7 @@ final class KeyboardViewController: UIInputViewController {
         let geo = self.geometry
         let newest = newestRequest
         let checker = backgroundChecker
+        let useSystem = settings.systemSpellCheck
         workQueue.async { [weak self] in
             // Typing has moved on: skip this one.
             guard newest.value == gen else { return }
@@ -570,7 +636,7 @@ final class KeyboardViewController: UIInputViewController {
                                             previous: before.previous, twoBack: before.twoBack)
             // Ask the system spell checker here, off the main thread.
             var known: Bool?
-            if word.count >= 3, result.typedIsKnown ? result.alternative != nil : true {
+            if useSystem, word.count >= 3, result.typedIsKnown ? result.alternative != nil : true {
                 let range = NSRange(location: 0, length: word.utf16.count)
                 known = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0,
                                                       wrap: false, language: "en_US").location == NSNotFound
@@ -589,6 +655,10 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func renderBar() {
+        guard settings.suggestions else {
+            suggestionBar.items = []
+            return
+        }
         guard let result = pending, pendingWord == currentWord, !currentWord.isEmpty else {
             // Shown the way they will be typed: "I", and capitalised at a sentence start.
             let capital = shift != .off
@@ -663,7 +733,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func syncDictation() {
-        guard hasFullAccess, KeyboardViewController.active === self, view.window != nil else { return }
+        guard settings.dictation, hasFullAccess, KeyboardViewController.active === self, view.window != nil else { return }
         let status = DictationBridge.status
         if status.sessionAlive {
             switch status.state {
@@ -789,19 +859,25 @@ extension KeyboardViewController: KeyboardViewDelegate {
     func keyboardView(_ view: KeyboardView, didCommit key: Key, at point: CGPoint?) {
         switch key.kind {
         case .character(let s):
+            click(1104)
             typeCharacter(s, at: point)
         case .space:
+            click(1104)
             typeSpace()
         case .backspace:
+            click(1155)
             backspace()
         case .returnKey:
+            click(1156)
             lastAutocorrect = nil
             commitWord()
             textDocumentProxy.insertText("\n")
             afterEdit()
         case .shift:
+            click(1156)
             toggleShift()
         case .page(let next):
+            click(1156)
             page = next
             rebuildKeys()
             refreshSuggestions()
@@ -818,6 +894,7 @@ extension KeyboardViewController: KeyboardViewDelegate {
             lastAutocorrect = nil
             suggestionBar.items = []
         }
+        record("  cursor \(offset)")
         textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
         if settings.haptics, hasFullAccess { haptic.impactOccurred(intensity: 0.5) }
     }
@@ -839,12 +916,24 @@ extension KeyboardViewController: KeyboardViewDelegate {
 // MARK: - SuggestionBarDelegate
 
 extension KeyboardViewController: SuggestionBarDelegate {
+    func suggestionBarDidHoldMic(_ bar: SuggestionBar) {
+        // Diagnostics only: paste the recorded touch log into the text field.
+        guard settings.touchDebug else { return }
+        if settings.haptics, hasFullAccess { haptic.impactOccurred(intensity: 1) }
+        pasteReport()
+    }
+
     func suggestionBarDidTapMic(_ bar: SuggestionBar) {
+        guard settings.dictation else {
+            flash("Dictation is switched off in the Lazy Keyboard app")
+            return
+        }
         if settings.haptics, hasFullAccess { haptic.impactOccurred() }
         micTapped()
     }
 
     func suggestionBar(_ bar: SuggestionBar, didSelect item: SuggestionBar.Item) {
+        record("  SUGGESTION-TAPPED \"\(item.text)\" over \"\(currentWord)\"")
         guard !currentWord.isEmpty else {
             // A next-word prediction: nothing to replace, just type it.
             guard !item.text.isEmpty else { return }

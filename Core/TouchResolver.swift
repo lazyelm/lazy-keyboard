@@ -24,6 +24,9 @@ public struct TouchResolver: Sendable {
     public var deleteReach: CGFloat = 0.18
     public var deleteReachUnlikely: CGFloat = 0.4
 
+    /// No adjustments at all: the key under the finger, or the nearest one.
+    public var plain = false
+
     public init() {}
 
     /// `midWord`: a word is being typed, so digits and symbols are unlikely and
@@ -31,6 +34,7 @@ public struct TouchResolver: Sendable {
     public func resolve(point: CGPoint, frames: [KeyFrame], priors: [Character: Double],
                         midWord: Bool = false) -> Int? {
         guard let hit = nearest(point, frames) else { return nil }
+        if plain { return hit }
         if let neighbour = favoured(over: hit, at: point, frames: frames, priors: priors) { return neighbour }
         guard frames[hit].key.character != nil else { return hit }
 
@@ -101,7 +105,8 @@ public struct TouchResolver: Sendable {
         }
         if c.isLetter, hit + 1 < frames.count, frames[hit + 1].row == f.row,
            frames[hit + 1].key.kind == .backspace {
-            let unlikely = priors.isEmpty || (priors[c] ?? 0) < 0.03
+            // With no word model to go on, the letter keeps nearly all of its key.
+            let unlikely = !priors.isEmpty && (priors[c] ?? 0) < 0.03
             let reach = unlikely ? deleteReachUnlikely : deleteReach
             return p.x > f.frame.maxX - reach * f.frame.width ? hit + 1 : nil
         }

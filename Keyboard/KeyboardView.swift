@@ -176,6 +176,9 @@ final class KeyboardView: UIView {
     var letterPriors: [Character: Double] = [:]
     /// A word is in progress, so digits and symbols need a deliberate hit.
     var midWord = false
+    var showPopups = true
+    var allowAlternates = true
+    var allowCursor = true
 
     var shiftState: ShiftState = .off {
         didSet { if shiftState != oldValue { configureCells() } }
@@ -196,6 +199,27 @@ final class KeyboardView: UIView {
         didSet { onStats?(stats) }
     }
     var onStats: ((Stats) -> Void)?
+    /// Diagnostics: one short entry per touch event. nil when not recording.
+    var onEvent: ((String) -> Void)?
+
+    private func name(_ index: Int) -> String {
+        guard index < frames.count else { return "?" }
+        switch frames[index].key.kind {
+        case .character(let s): return s
+        case .space: return "SP"
+        case .backspace: return "BS"
+        case .shift: return "SH"
+        case .page: return "PG"
+        case .returnKey: return "RT"
+        case .globe: return "GL"
+        case .mic: return "MC"
+        }
+    }
+
+    /// Milliseconds between the finger event and this code seeing it.
+    private func lag(_ touch: UITouch) -> Int {
+        Int((ProcessInfo.processInfo.systemUptime - touch.timestamp) * 1000)
+    }
 
     /// Touches a little above the top row still count as the top row.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -276,9 +300,17 @@ final class KeyboardView: UIView {
             guard let index = resolver.resolve(point: p, frames: frames, priors: letterPriors, midWord: midWord),
                   index < cells.count else {
                 stats.missed += 1
+                onEvent?("d:MISS(\(Int(p.x)),\(Int(p.y)))")
                 continue
             }
             let id = ObjectIdentifier(touch)
+            if let onEvent {
+                let f = frames[index].frame
+                // Key, where on it (percent across, percent down), delivery lag.
+                let px = Int((p.x - f.minX) / max(f.width, 1) * 100)
+                let py = Int((p.y - f.minY) / max(f.height, 1) * 100)
+                onEvent("d:\(name(index))@\(px),\(py)/\(lag(touch))ms\(tracks.isEmpty ? "" : "+\(tracks.count)")")
+            }
             tracks[id] = Track(index: index, start: p, last: p)
             tracks[id]?.upper = shiftState != .off
             cells[index].isPressed = true
@@ -326,9 +358,10 @@ final class KeyboardView: UIView {
             case .space:
                 // Only a deliberate hold-and-drag moves the cursor; a quick thumb
                 // that skids along the space bar is still a space.
-                if !track.cursorMode, abs(p.x - track.start.x) > 24,
+                if allowCursor, !track.cursorMode, abs(p.x - track.start.x) > 24,
                    Date().timeIntervalSince(track.began) > 0.45 {
                     track.cursorMode = true
+                    onEvent?("cursor-mode")
                     track.anchorX = p.x
                 }
                 if track.cursorMode {
@@ -347,6 +380,7 @@ final class KeyboardView: UIView {
                    let index = resolver.resolve(point: p, frames: frames, priors: letterPriors, midWord: midWord),
                    index != track.index, index < cells.count, frames[index].key.character != nil {
                     stats.slid += 1
+                    onEvent?("slide:\(name(index))")
                     track.start = p
                     cells[track.index].isPressed = false
                     cells[index].isPressed = true
@@ -364,7 +398,11 @@ final class KeyboardView: UIView {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             let id = ObjectIdentifier(touch)
-            guard let track = tracks[id] else { continue }
+            guard let track = tracks[id] else {
+                onEvent?("u:untracked")
+                continue
+            }
+            onEvent?("u:\(name(track.index))/\(lag(touch))ms\(track.showingAlternates ? "ALT" : "")")
             if track.showingAlternates {
                 let items = alternatesView.items
                 let choice = items.indices.contains(alternatesView.selected) ? items[alternatesView.selected] : nil
@@ -389,6 +427,7 @@ final class KeyboardView: UIView {
         for touch in touches {
             let id = ObjectIdentifier(touch)
             stats.cancelled += 1
+            onEvent?("x:\(tracks[id].map { name($0.index) } ?? "untracked")")
             // iOS cancels touches near the screen edges when it suspects a system
             // swipe. A finger that barely moved was a tap: keep the letter.
             if let track = tracks[id], !track.committed, !track.cursorMode, !track.showingAlternates,
@@ -452,7 +491,7 @@ final class KeyboardView: UIView {
 
     private func showPreview(for index: Int) {
         alternatesView.isHidden = true
-        guard let text = displayText(index) else { return }
+        guard showPopups, let text = displayText(index) else { return }
         let f = frames[index].frame
         let width = max(f.width + 10, 46)
         let height = f.height + 6
@@ -473,6 +512,7 @@ final class KeyboardView: UIView {
 
     private func scheduleLongPress(_ id: ObjectIdentifier) {
         longPressTimer?.invalidate()
+        guard allowAlternates else { return }
         longPressTimer = Timer.scheduledTimer(withTimeInterval: 0.42, repeats: false) { [weak self] _ in
             self?.showAlternates(id)
         }

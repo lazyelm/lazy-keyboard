@@ -127,6 +127,7 @@ struct ContentView: View {
     }
 
     private var keyboardSection: some View {
+        Group {
         Section("Keyboard") {
             Picker("Layout", selection: $keyboard.layout) {
                 ForEach(LayoutID.allCases, id: \.self) { Text($0.displayName).tag($0) }
@@ -138,12 +139,29 @@ struct ContentView: View {
             Picker("One-handed", selection: $keyboard.handedness) {
                 ForEach(Handedness.allCases, id: \.self) { Text($0.displayName).tag($0) }
             }
+            Toggle("Show diagnostics", isOn: $keyboard.touchDebug)
+        }
+        Section {
+            Button("Turn everything off") { keyboard.setAllProcessing(false) }
+            Button("Turn everything on") { keyboard.setAllProcessing(true) }
             Toggle("Smart touch targets", isOn: $keyboard.smartTouch)
             Toggle("Autocorrect", isOn: $keyboard.autocorrect)
+            Toggle("Word suggestions", isOn: $keyboard.suggestions)
+            Toggle("iPhone spell check", isOn: $keyboard.systemSpellCheck)
             Toggle("Auto-capitalize", isOn: $keyboard.autoCapitalize)
             Toggle("Double-space for period", isOn: $keyboard.doubleSpacePeriod)
+            Toggle("Key popups", isOn: $keyboard.keyPopups)
+            Toggle("Hold for accents", isOn: $keyboard.longPressAccents)
+            Toggle("Space bar cursor drag", isOn: $keyboard.spaceCursor)
             Toggle("Haptic feedback", isOn: $keyboard.haptics)
-            Toggle("Show diagnostics", isOn: $keyboard.touchDebug)
+            Toggle("Key click sound", isOn: $keyboard.keySounds)
+            Toggle("Edge touch fix", isOn: $keyboard.edgeTouchFix)
+            Toggle("Dictation", isOn: $keyboard.dictation)
+        } header: {
+            Text("Processing")
+        } footer: {
+            Text("With everything off, a tap types the key under it and nothing else. Changes apply the next time the keyboard appears.")
+        }
         }
     }
 

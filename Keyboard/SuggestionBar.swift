@@ -3,6 +3,7 @@ import UIKit
 protocol SuggestionBarDelegate: AnyObject {
     func suggestionBar(_ bar: SuggestionBar, didSelect item: SuggestionBar.Item)
     func suggestionBarDidTapMic(_ bar: SuggestionBar)
+    func suggestionBarDidHoldMic(_ bar: SuggestionBar)
 }
 
 final class SuggestionBar: UIView {
@@ -25,7 +26,13 @@ final class SuggestionBar: UIView {
     private let messageLabel = UILabel()
     /// Dictation, at the left end of the bar.
     private let micButton = UIButton(type: .system)
-    private let micWidth: CGFloat = 52
+    private var micWidth: CGFloat { showsMic ? 52 : 0 }
+    var showsMic = true {
+        didSet {
+            micButton.isHidden = !showsMic
+            setNeedsLayout()
+        }
+    }
 
     var items: [Item] = [] {
         didSet { if items != oldValue { render() } }
@@ -60,6 +67,9 @@ final class SuggestionBar: UIView {
         micButton.layer.cornerCurve = .continuous
         micButton.accessibilityLabel = "Dictate"
         micButton.addTarget(self, action: #selector(micTapped), for: .touchUpInside)
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(micHeld(_:)))
+        hold.minimumPressDuration = 0.8
+        micButton.addGestureRecognizer(hold)
         addSubview(micButton)
         messageLabel.textAlignment = .center
         messageLabel.font = .systemFont(ofSize: 14)
@@ -129,6 +139,10 @@ final class SuggestionBar: UIView {
 
     @objc private func micTapped() {
         delegate?.suggestionBarDidTapMic(self)
+    }
+
+    @objc private func micHeld(_ sender: UILongPressGestureRecognizer) {
+        if sender.state == .began { delegate?.suggestionBarDidHoldMic(self) }
     }
 
     @objc private func tapped(_ sender: UIButton) {
