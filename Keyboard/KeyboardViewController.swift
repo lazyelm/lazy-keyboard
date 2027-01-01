@@ -143,6 +143,8 @@ final class KeyboardViewController: UIInputViewController {
     private var lastAutocorrect: (original: String, replacement: String)?
     /// The last word autocorrect changed, as it was typed, and when.
     private var recentFix: (typed: String, date: Date)?
+    /// This keyboard saw a recording running, so its result belongs here.
+    private var awaitingResult = false
     /// A "." was typed straight after a word, and only letters since.
     private var dotJoin = false
     private var systemKnownCache: [String: Bool] = [:]
@@ -539,6 +541,11 @@ final class KeyboardViewController: UIInputViewController {
     private var autocorrectAllowed: Bool {
         guard settings.autocorrect, !suppressAutocorrect else { return false }
         if textDocumentProxy.autocorrectionType == .no { return false }
+        if textDocumentProxy.isSecureTextEntry == true { return false }
+        if let type = textDocumentProxy.textContentType ?? nil,
+           [.password, .newPassword, .username, .oneTimeCode, .emailAddress, .URL].contains(type) {
+            return false
+        }
         switch textDocumentProxy.keyboardType ?? .default {
         case .URL, .emailAddress, .webSearch, .numberPad, .phonePad, .decimalPad, .asciiCapableNumberPad:
             return false
@@ -560,7 +567,13 @@ final class KeyboardViewController: UIInputViewController {
             if shift == .on { shift = .off }
         } else {
             let afterWord = currentWord.count >= 2
-            commitWord()
+            // Letters run straight into a digit or symbol ("pass1", "user_name")
+            // are a code or a password, not a word to correct.
+            if s.count == 1, ".,!?;:)]}\"'\u{201D}\u{2019}\u{2026}-\u{2014}".contains(s) {
+                commitWord()
+            } else {
+                resetWord()
+            }
             textDocumentProxy.insertText(s)
             log(s)
             dotJoin = s == "." && afterWord
@@ -644,6 +657,12 @@ final class KeyboardViewController: UIInputViewController {
     private func commitWord() {
         defer { resetWord() }
         guard !currentWord.isEmpty, autocorrectAllowed else { return }
+        // Same for letters that follow a digit or symbol with no space ("4ever").
+        let context = textDocumentProxy.documentContextBeforeInput ?? ""
+        if !dotJoin, context.hasSuffix(currentWord), let lead = context.dropLast(currentWord.count).last,
+           !lead.isWhitespace, !"([{\"'\u{201C}\u{2018}-\u{2014}".contains(lead) {
+            return
+        }
         var evaluated = pendingWord == currentWord ? pending : nil
         if evaluated == nil {
             let before = previousWords()
@@ -768,10 +787,6 @@ final class KeyboardViewController: UIInputViewController {
     /// "word.word" typed with no space, where the "." was a space-bar miss.
     private func periodWasSpace(before word: String, known: Bool) -> Bool {
         guard known, word.count >= 2, !KeyboardViewController.dotSuffixes.contains(word.lowercased()) else { return false }
-        switch textDocumentProxy.keyboardType {
-        case .URL, .emailAddress, .webSearch, .numbersAndPunctuation, .decimalPad: return false
-        default: break
-        }
         let before = textDocumentProxy.documentContextBeforeInput ?? ""
         guard before.hasSuffix("." + word),
               let token = before.split(whereSeparator: { $0 == " " || $0 == "\n" }).last else { return false }
@@ -858,7 +873,7 @@ final class KeyboardViewController: UIInputViewController {
         let word = currentWord
         if settings.smartTouch, page == .letters {
             keyboardView.letterPriors = lexicon?.nextLetterPriors(prefix: word) ?? [:]
-            keyboardView.wordComplete = isCommonWord(word)
+            keyboardView.wordComplete = autocorrectAllowed && isCommonWord(word)
         } else {
             keyboardView.letterPriors = [:]
             keyboardView.wordComplete = false
@@ -983,6 +998,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func stopDictation() {
         dictMode = .transcribing
+        awaitingResult = true
         DictationBridge.post(.stop)
     }
 
@@ -994,6 +1010,7 @@ final class KeyboardViewController: UIInputViewController {
         // Always tell the app, whatever it is doing: recording, transcribing or
         // showing an error.
         DictationBridge.post(.cancel)
+        awaitingResult = false
         dictationDismissed = true
         dictMode = .hidden
     }
@@ -1018,6 +1035,7 @@ final class KeyboardViewController: UIInputViewController {
             case .recording:
                 startTimeout?.invalidate()
                 dictMode = .listening
+                awaitingResult = true
                 let partial = DictationBridge.partial
                 if let partial, !partial.text.isEmpty, partial.session != finishedSession {
                     if liveSession != partial.session {
@@ -1036,6 +1054,7 @@ final class KeyboardViewController: UIInputViewController {
                 return
             case .transcribing:
                 dictMode = .transcribing
+                awaitingResult = true
                 return
             case .error:
                 dictMode = .failed(status.error ?? "Dictation failed")
@@ -1045,13 +1064,19 @@ final class KeyboardViewController: UIInputViewController {
             }
         }
         if dictMode != .starting { dictMode = .hidden }
-        if let text = DictationBridge.takeResult(), !text.isEmpty {
+        // Only a recording this keyboard watched gets pasted. Anything else (made
+        // in the app, or finished while another app was in front) must be fresh,
+        // or it is dropped rather than turning up later somewhere else.
+        let expected = awaitingResult
+        if dictMode != .starting { awaitingResult = false }
+        if let text = DictationBridge.takeResult(maxAge: expected ? 120 : 4), !text.isEmpty {
             dictMode = .hidden
+            awaitingResult = false
             if liveInserted.isEmpty, liveSkipWords == 0 {
                 insertDictation(text)
             } else {
                 // Swap the live text for the final pass; anything the user edited stays.
-                replaceLive(with: text)
+                replaceLive(with: text, final: true)
                 afterEdit()
             }
             endLive()
@@ -1070,18 +1095,21 @@ final class KeyboardViewController: UIInputViewController {
 
     /// Makes the text field show `text` for the current recording, changing only
     /// what differs from what is already there. nil removes it.
-    private func replaceLive(with text: String?) {
+    private func replaceLive(with text: String?, final: Bool = false) {
         let before = textDocumentProxy.documentContextBeforeInput ?? ""
         if !liveInserted.isEmpty {
             // Apps only show keyboards the last stretch of text, so compare what we can see.
-            let intact = before.count >= liveInserted.count
-                ? before.hasSuffix(liveInserted) : liveInserted.hasSuffix(before)
+            // An empty field means the text was sent or cleared.
+            let intact = !before.isEmpty && (before.count >= liveInserted.count
+                ? before.hasSuffix(liveInserted) : liveInserted.hasSuffix(before))
             if !intact {
                 // The user edited or moved the cursor. What is there is theirs now;
                 // only speech from here on is added, wherever the cursor is.
                 liveSkipWords = liveSeenWords
                 liveInserted = ""
-                if text == nil { return }
+                // Changed after the last words were heard (sent, cleared, another
+                // field): the final pass has nothing to add, so nothing is pasted.
+                if text == nil || final { return }
             }
         }
         var wanted = text

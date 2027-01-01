@@ -66,13 +66,13 @@ enum DictationBridge {
         SharedStore.write(DictationResult(id: UUID().uuidString, text: text, date: Date()), to: resultFile)
     }
 
-    /// Returns a recent result exactly once per process that asks.
-    static func takeResult() -> String? {
+    /// Returns a result exactly once per process that asks. One older than
+    /// `maxAge` seconds is used up without being returned.
+    static func takeResult(maxAge: TimeInterval = 120) -> String? {
         guard let result = SharedStore.read(DictationResult.self, from: resultFile),
-              Date().timeIntervalSince(result.date) < 120,
               UserDefaults.standard.string(forKey: consumedKey) != result.id else { return nil }
         UserDefaults.standard.set(result.id, forKey: consumedKey)
-        return result.text
+        return Date().timeIntervalSince(result.date) < maxAge ? result.text : nil
     }
 
     static func post(_ note: Note) {
