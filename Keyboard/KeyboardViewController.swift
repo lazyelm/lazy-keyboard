@@ -140,6 +140,7 @@ final class KeyboardViewController: UIInputViewController {
         let free = os_proc_available_memory() / 1_048_576
         let up = Int(Date().timeIntervalSince(KeyboardViewController.processStart))
         let text = "[LK \(version) | \(statsLine) | up \(up)s \(free)MB | lexicon \(corrector == nil ? "no" : "yes")]\n"
+            + viewStack() + "\n"
             + KeyboardViewController.events.joined(separator: "\n") + "\n[end]"
         KeyboardViewController.events.removeAll()
         commitWord()
@@ -247,6 +248,11 @@ final class KeyboardViewController: UIInputViewController {
             self.keyboardView.handleCancelled(touches)
         }
         view.addGestureRecognizer(listener)
+        listener.onCancelled = { [weak self] touches in
+            guard let self else { return }
+            self.record("g:cancelled \(touches.count)")
+            if self.settings.altTouch { self.keyboardView.handleCancelled(touches) }
+        }
         keyboardView.onStats = { [weak self] s in
             guard let self, !self.debugLabel.isHidden else { return }
             // "up" restarts from zero if iOS killed and relaunched the keyboard.
@@ -320,11 +326,54 @@ final class KeyboardViewController: UIInputViewController {
     /// iOS holds back touches near the screen edges until it knows they are not
     /// a system swipe, which makes the outer keys (q, a, p, l, shift) lag or
     /// miss quick taps. Ask for those touches immediately.
+    /// Moves the listener up to the window, so it also sees touches that land on
+    /// anything iOS has placed around or over this keyboard's own views.
+    private func attachListener() {
+        guard let window = view.window, listener.view !== window else { return }
+        listener.view?.removeGestureRecognizer(listener)
+        window.addGestureRecognizer(listener)
+    }
+
+    /// Diagnostics: every view from the keyboard up to the window, with the
+    /// gesture recognizers on each, and anything stacked beside them.
+    private func viewStack() -> String {
+        var lines: [String] = []
+        var current: UIView? = view
+        while let v = current {
+            let names = (v.gestureRecognizers ?? []).map { g in
+                "\(type(of: g))(\(g.isEnabled ? "on" : "off")\(g.delaysTouchesBegan ? ",delays" : "")\(g.cancelsTouchesInView ? ",cancels" : ""))"
+            }
+            let siblings = (v.superview?.subviews ?? []).filter { $0 !== v }.map { s in
+                "\(type(of: s))\(s.isHidden ? "-hidden" : "")\(s.isUserInteractionEnabled ? "" : "-noTouch")@\(Int(s.frame.minX)),\(Int(s.frame.minY)),\(Int(s.frame.width))x\(Int(s.frame.height))"
+            }
+            lines.append("\(type(of: v)) \(Int(v.frame.width))x\(Int(v.frame.height)) multi=\(v.isMultipleTouchEnabled) gr=[\(names.joined(separator: " "))] beside=[\(siblings.joined(separator: " "))]")
+            current = v.superview
+        }
+        let windows = (view.window?.windowScene?.windows ?? []).map { "\(type(of: $0))" }
+        lines.append("windows=[\(windows.joined(separator: " "))]")
+        return lines.joined(separator: "\n")
+    }
+
     private func releaseEdgeTouches() {
+        attachListener()
+        // Every view between the keys and the window must accept a second finger
+        // while the first is still down.
+        var current: UIView? = view
+        while let v = current {
+            v.isMultipleTouchEnabled = true
+            v.isExclusiveTouch = false
+            current = v.superview
+        }
         guard settings.edgeTouchFix else { return }
-        view.window?.gestureRecognizers?.forEach {
-            $0.delaysTouchesBegan = false
-            $0.cancelsTouchesInView = false
+        // Apple's own gesture handlers, on the window and on every view above this
+        // keyboard, must not hold back or take away key presses.
+        current = view
+        while let v = current {
+            for g in v.gestureRecognizers ?? [] where g !== listener {
+                g.delaysTouchesBegan = false
+                g.cancelsTouchesInView = false
+            }
+            current = v.superview
         }
     }
 

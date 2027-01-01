@@ -78,5 +78,10 @@ jobs:
         run: |
           gh release view latest >/dev/null 2>&1 || \
             gh release create latest --prerelease --title "Latest test build" --notes "Rolling test build."
-          gh release upload latest LazyKeyboard.ipa altstore-source.json --clobber
+          # Replacing the old files sometimes gets a server error from GitHub: retry.
+          for attempt in 1 2 3 4; do
+            gh release upload latest LazyKeyboard.ipa altstore-source.json --clobber && break
+            [ "$attempt" = 4 ] && exit 1
+            sleep 15
+          done
           gh release edit latest --notes "Build $VERSION from ${GITHUB_SHA::7}."
