@@ -62,10 +62,19 @@ final class KeyboardViewController: UIInputViewController {
     }
     private var dictMessage: String?
     /// Words of the current recording that are already the user's own text.
-    private var liveSkipWords = 0
-    private var liveSeenWords = 0
+    private var liveSkipWords: Int {
+        get { KeyboardViewController.live.skipWords }
+        set { KeyboardViewController.live.skipWords = newValue }
+    }
+    private var liveSeenWords: Int {
+        get { KeyboardViewController.live.seenWords }
+        set { KeyboardViewController.live.seenWords = newValue }
+    }
     /// A recording whose text is already in place; late copies of it are ignored.
-    private var finishedSession: String?
+    private var finishedSession: String? {
+        get { KeyboardViewController.live.finished }
+        set { KeyboardViewController.live.finished = newValue }
+    }
 
     /// Dictation shows in the bar: the mic turns into a red stop button and the
     /// keys stay usable.
@@ -145,7 +154,10 @@ final class KeyboardViewController: UIInputViewController {
     /// The last word autocorrect changed, as it was typed, and when.
     private var recentFix: (typed: String, date: Date)?
     /// This keyboard saw a recording running, so its result belongs here.
-    private var awaitingResult = false
+    private var awaitingResult: Bool {
+        get { KeyboardViewController.live.awaiting }
+        set { KeyboardViewController.live.awaiting = newValue }
+    }
     /// A "." was typed straight after a word, and only letters since.
     private var dotJoin = false
     private var systemKnownCache: [String: Bool] = [:]
@@ -165,9 +177,18 @@ final class KeyboardViewController: UIInputViewController {
     private var predictions: [String] = []
     /// Live dictation: the recording being typed out, and exactly what this
     /// keyboard has put in the text field for it so far.
-    private var liveSession: String?
-    private var liveInserted = ""
-    private var liveLead = ""
+    private var liveSession: String? {
+        get { KeyboardViewController.live.session }
+        set { KeyboardViewController.live.session = newValue }
+    }
+    private var liveInserted: String {
+        get { KeyboardViewController.live.inserted }
+        set { KeyboardViewController.live.inserted = newValue }
+    }
+    private var liveLead: String {
+        get { KeyboardViewController.live.lead }
+        set { KeyboardViewController.live.lead = newValue }
+    }
     /// The text changed under us (the user typed or moved the cursor): hands off.
     private var liveBroken = false
     /// The user closed the dictation panel: keep it closed, and drop whatever
@@ -191,6 +212,20 @@ final class KeyboardViewController: UIInputViewController {
     /// Shared by every instance: iOS makes a new keyboard object whenever the
     /// text field is refocused, which would otherwise lose the log.
     private static var events: [String] = []
+
+    /// Where the current dictation stands. Shared for the same reason: a new
+    /// keyboard object mid-dictation must still know which text it typed live,
+    /// or the final pass is pasted as a second copy.
+    private struct LiveState {
+        var skipWords = 0
+        var seenWords = 0
+        var finished: String?
+        var awaiting = false
+        var session: String?
+        var inserted = ""
+        var lead = ""
+    }
+    private static var live = LiveState()
     private static var lastEvent = ProcessInfo.processInfo.systemUptime
 
     private func record(_ entry: String) {
@@ -1040,6 +1075,7 @@ final class KeyboardViewController: UIInputViewController {
                 let partial = DictationBridge.partial
                 if let partial, !partial.text.isEmpty, partial.session != finishedSession {
                     if liveSession != partial.session {
+                        if liveSession != nil { record("  dict new session while live") }
                         endLive()
                         liveSession = partial.session
                     }
@@ -1074,6 +1110,7 @@ final class KeyboardViewController: UIInputViewController {
             dictMode = .hidden
             awaitingResult = false
             if liveInserted.isEmpty, liveSkipWords == 0 {
+                record("  dict final pasted whole (\(text.count) chars, no live text)")
                 insertDictation(text)
             } else {
                 // Swap the live text for the final pass; anything the user edited stays.
@@ -1101,9 +1138,13 @@ final class KeyboardViewController: UIInputViewController {
         if !liveInserted.isEmpty {
             // Apps only show keyboards the last stretch of text, so compare what we can see.
             // An empty field means the text was sent or cleared.
-            let intact = !before.isEmpty && (before.count >= liveInserted.count
-                ? before.hasSuffix(liveInserted) : liveInserted.hasSuffix(before))
+            // Apps restyle quotes and apostrophes as they go in; that is not an edit.
+            let shown = KeyboardViewController.plainQuotes(before)
+            let typed = KeyboardViewController.plainQuotes(liveInserted)
+            let intact = !shown.isEmpty && (shown.count >= typed.count
+                ? shown.hasSuffix(typed) : typed.hasSuffix(shown))
             if !intact {
+                record("  dict changed\(final ? " at end" : ""): field …\(shown.suffix(24))| ours …\(typed.suffix(24))|")
                 // The user edited or moved the cursor. What is there is theirs now;
                 // only speech from here on is added, wherever the cursor is.
                 liveSkipWords = liveSeenWords
@@ -1113,6 +1154,13 @@ final class KeyboardViewController: UIInputViewController {
                 if text == nil || final { return }
             }
         }
+        // After an edit the final pass cannot be lined up with what is there by
+        // counting words, so what was typed live stays as it is.
+        if final, liveSkipWords > 0 {
+            record("  dict final kept live text (edited at word \(liveSkipWords))")
+            return
+        }
+        if final { record("  dict final replaces \(liveInserted.count) chars") }
         var wanted = text
         if let spoken = text {
             if liveSkipWords > 0 { wanted = KeyboardViewController.dropWords(spoken, liveSkipWords) }
@@ -1137,6 +1185,16 @@ final class KeyboardViewController: UIInputViewController {
         liveInserted = target
         lastOwnEdit = Date()
         resetWord()
+    }
+
+    private static func plainQuotes(_ text: String) -> String {
+        String(text.map { c -> Character in
+            switch c {
+            case "\u{2018}", "\u{2019}": return "'"
+            case "\u{201C}", "\u{201D}": return "\""
+            default: return c
+            }
+        })
     }
 
     private static func wordCount(_ text: String) -> Int {
