@@ -90,6 +90,8 @@ final class DictationService: ObservableObject {
             try await openSession()
             recorder.beginCapture()
             lastError = nil
+            // Clear the last recording's live text before the keyboard looks.
+            DictationBridge.publish(partial: "", session: UUID().uuidString)
             setState(.recording)
             startLivePreview()
         } catch {

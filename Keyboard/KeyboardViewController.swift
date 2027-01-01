@@ -53,7 +53,42 @@ final class KeyboardViewController: UIInputViewController {
     private var settings = KeyboardSettings.load()
     private let suggestionBar = SuggestionBar()
     private let keyboardView = KeyboardView()
-    private let overlay = DictationOverlay()
+    private var dictMode: DictationOverlay.Mode = .hidden {
+        didSet { if dictMode != oldValue { renderDictation() } }
+    }
+    /// Extra detail while listening, for diagnostics.
+    private var dictNote: String? {
+        didSet { if dictNote != oldValue, dictMode == .listening { renderDictation() } }
+    }
+    private var dictMessage: String?
+    /// Words of the current recording that are already the user's own text.
+    private var liveSkipWords = 0
+    private var liveSeenWords = 0
+    /// A recording whose text is already in place; late copies of it are ignored.
+    private var finishedSession: String?
+
+    /// Dictation shows in the bar: the mic turns into a red stop button and the
+    /// keys stay usable.
+    private func renderDictation() {
+        var message: String?
+        switch dictMode {
+        case .hidden: break
+        case .starting: message = "Starting…"
+        case .listening: message = dictNote
+        case .transcribing: message = "Transcribing…"
+        case .failed(let error): message = error
+        }
+        suggestionBar.recording = dictMode == .listening
+        if suggestionBar.message == dictMessage || dictMessage == nil { suggestionBar.message = message }
+        dictMessage = message
+        if case .failed = dictMode, let shown = message {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                guard let self, self.dictMessage == shown, self.suggestionBar.message == shown else { return }
+                self.suggestionBar.message = nil
+                self.dictMessage = nil
+            }
+        }
+    }
     private var heightConstraint: NSLayoutConstraint?
     private var leadingConstraint: NSLayoutConstraint?
     private var trailingConstraint: NSLayoutConstraint?
@@ -220,10 +255,8 @@ final class KeyboardViewController: UIInputViewController {
         suggestionBar.backgroundColor = catcher
         suggestionBar.delegate = self
         keyboardView.delegate = self
-        overlay.onStop = { [weak self] in self?.stopDictation() }
-        overlay.onCancel = { [weak self] in self?.cancelDictation() }
 
-        for sub in [suggestionBar, keyboardView, overlay] as [UIView] {
+        for sub in [suggestionBar, keyboardView] as [UIView] {
             sub.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(sub)
         }
@@ -239,10 +272,6 @@ final class KeyboardViewController: UIInputViewController {
             keyboardView.topAnchor.constraint(equalTo: suggestionBar.bottomAnchor),
             keyboardView.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -2),
             leading, trailing,
-            overlay.topAnchor.constraint(equalTo: view.topAnchor),
-            overlay.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            overlay.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            overlay.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
         let height = view.heightAnchor.constraint(equalToConstant: 260)
         height.priority = UILayoutPriority(999)
@@ -275,7 +304,7 @@ final class KeyboardViewController: UIInputViewController {
                 let p = touch.location(in: self.keyboardView)
                 let target = touch.view.map { String(describing: type(of: $0)) } ?? "none"
                 self.record("g:\(Int(p.x)),\(Int(p.y)) r\(Int(touch.majorRadius)) ->\(target)")
-                if self.keyboardView.owns(p), !(touch.view is UIControl), self.overlay.isHidden { mine.insert(touch) }
+                if self.keyboardView.owns(p), !(touch.view is UIControl) { mine.insert(touch) }
             }
             if self.settings.altTouch, !mine.isEmpty { self.keyboardView.handleBegan(mine) }
         }
@@ -879,15 +908,20 @@ final class KeyboardViewController: UIInputViewController {
             flash("Keyboard can't reach the app's shared storage (\(AppGroup.identifier))")
             return
         }
+        if dictMode == .listening {
+            stopDictation()
+            return
+        }
+        if dictMode == .transcribing { return }
         becomeActive()
         commitWord()
         dictationDismissed = false
         if DictationBridge.status.sessionAlive {
-            overlay.mode = .starting
+            dictMode = .starting
             DictationBridge.post(.start)
             startTimeout?.invalidate()
             startTimeout = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in
-                guard let self, self.overlay.mode == .starting else { return }
+                guard let self, self.dictMode == .starting else { return }
                 self.launchApp()
             }
         } else {
@@ -898,7 +932,7 @@ final class KeyboardViewController: UIInputViewController {
     /// The microphone lives in the app; opening it starts recording, then the
     /// user swipes back and finishes from the keyboard.
     private func launchApp() {
-        overlay.mode = .hidden
+        dictMode = .hidden
         guard let url = URL(string: "lazykeyboard://dictate") else { return }
         if !openContainerApp(url) {
             flash("Open the Lazy Keyboard app once to start dictation")
@@ -906,20 +940,20 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func stopDictation() {
-        overlay.mode = .transcribing
+        dictMode = .transcribing
         DictationBridge.post(.stop)
     }
 
     private func cancelDictation() {
         startTimeout?.invalidate()
         // Take back what was typed live.
-        if !liveInserted.isEmpty, !liveBroken { replaceLive(with: nil) }
+        if !liveInserted.isEmpty { replaceLive(with: nil) }
         endLive()
         // Always tell the app, whatever it is doing: recording, transcribing or
         // showing an error.
         DictationBridge.post(.cancel)
         dictationDismissed = true
-        overlay.mode = .hidden
+        dictMode = .hidden
     }
 
     private func syncDictation() {
@@ -929,21 +963,21 @@ final class KeyboardViewController: UIInputViewController {
             if status.sessionAlive, status.state != .idle {
                 // The app has not caught up yet: ask again and stay closed.
                 DictationBridge.post(.cancel)
-                overlay.mode = .hidden
+                dictMode = .hidden
                 return
             }
             dictationDismissed = false
             _ = DictationBridge.takeResult()
-            overlay.mode = .hidden
+            dictMode = .hidden
             return
         }
         if status.sessionAlive {
             switch status.state {
             case .recording:
                 startTimeout?.invalidate()
-                overlay.mode = .listening
+                dictMode = .listening
                 let partial = DictationBridge.partial
-                if let partial, !partial.text.isEmpty {
+                if let partial, !partial.text.isEmpty, partial.session != finishedSession {
                     if liveSession != partial.session {
                         endLive()
                         liveSession = partial.session
@@ -953,28 +987,28 @@ final class KeyboardViewController: UIInputViewController {
                 if settings.touchDebug {
                     let kb = liveBroken ? "kb stopped: text changed"
                         : "kb \(partial?.text.count ?? 0) seen, \(liveInserted.count) typed"
-                    overlay.note = (status.live ?? "live: no report from app") + " · " + kb
+                    dictNote = (status.live ?? "live: no report from app") + " · " + kb
                 } else {
-                    overlay.note = nil
+                    dictNote = nil
                 }
                 return
             case .transcribing:
-                overlay.mode = .transcribing
+                dictMode = .transcribing
                 return
             case .error:
-                overlay.mode = .failed(status.error ?? "Dictation failed")
+                dictMode = .failed(status.error ?? "Dictation failed")
                 return
             case .idle:
                 break
             }
         }
-        if overlay.mode != .starting { overlay.mode = .hidden }
+        if dictMode != .starting { dictMode = .hidden }
         if let text = DictationBridge.takeResult(), !text.isEmpty {
-            overlay.mode = .hidden
-            if liveInserted.isEmpty {
+            dictMode = .hidden
+            if liveInserted.isEmpty, liveSkipWords == 0 {
                 insertDictation(text)
-            } else if !liveBroken {
-                // Swap the live text for the final pass.
+            } else {
+                // Swap the live text for the final pass; anything the user edited stays.
                 replaceLive(with: text)
                 afterEdit()
             }
@@ -983,6 +1017,9 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func endLive() {
+        if let session = liveSession { finishedSession = session }
+        liveSkipWords = 0
+        liveSeenWords = 0
         liveSession = nil
         liveInserted = ""
         liveLead = ""
@@ -992,22 +1029,33 @@ final class KeyboardViewController: UIInputViewController {
     /// Makes the text field show `text` for the current recording, changing only
     /// what differs from what is already there. nil removes it.
     private func replaceLive(with text: String?) {
-        guard !liveBroken else { return }
         let before = textDocumentProxy.documentContextBeforeInput ?? ""
-        if liveInserted.isEmpty {
-            commitWord()
-            liveLead = ""
-            if let last = before.last, !last.isWhitespace, !"([{\"\u{201C}".contains(last) { liveLead = " " }
-        } else {
+        if !liveInserted.isEmpty {
             // Apps only show keyboards the last stretch of text, so compare what we can see.
             let intact = before.count >= liveInserted.count
                 ? before.hasSuffix(liveInserted) : liveInserted.hasSuffix(before)
-            guard intact else {
-                liveBroken = true
-                return
+            if !intact {
+                // The user edited or moved the cursor. What is there is theirs now;
+                // only speech from here on is added, wherever the cursor is.
+                liveSkipWords = liveSeenWords
+                liveInserted = ""
+                if text == nil { return }
             }
         }
-        let target = text.map { liveLead + $0 } ?? ""
+        var wanted = text
+        if let spoken = text {
+            if liveSkipWords > 0 { wanted = KeyboardViewController.dropWords(spoken, liveSkipWords) }
+            liveSeenWords = KeyboardViewController.wordCount(spoken)
+        }
+        if liveInserted.isEmpty {
+            guard let first = wanted, !first.isEmpty else { return }
+            commitWord()
+            liveLead = ""
+            let now = textDocumentProxy.documentContextBeforeInput ?? ""
+            if let last = now.last, !last.isWhitespace, !"([{\"\u{201C}".contains(last) { liveLead = " " }
+        }
+        var target = ""
+        if let wanted, !wanted.isEmpty { target = liveLead + wanted }
         guard target != liveInserted else { return }
         let old = Array(liveInserted)
         let new = Array(target)
@@ -1018,6 +1066,14 @@ final class KeyboardViewController: UIInputViewController {
         liveInserted = target
         lastOwnEdit = Date()
         resetWord()
+    }
+
+    private static func wordCount(_ text: String) -> Int {
+        text.split(separator: " ", omittingEmptySubsequences: true).count
+    }
+
+    private static func dropWords(_ text: String, _ count: Int) -> String {
+        text.split(separator: " ", omittingEmptySubsequences: true).dropFirst(count).joined(separator: " ")
     }
 
     private func insertDictation(_ text: String) {
@@ -1119,6 +1175,13 @@ extension KeyboardViewController: KeyboardViewDelegate {
 
 extension KeyboardViewController: SuggestionBarDelegate {
     func suggestionBarDidHoldMic(_ bar: SuggestionBar) {
+        // While recording, a hold throws the recording away.
+        if dictMode == .listening {
+            if settings.haptics, hasFullAccess { haptic.impactOccurred(intensity: 1) }
+            cancelDictation()
+            flash("Dictation cancelled")
+            return
+        }
         // Diagnostics only: paste the recorded touch log into the text field.
         guard settings.touchDebug else { return }
         if settings.haptics, hasFullAccess { haptic.impactOccurred(intensity: 1) }

@@ -27,6 +27,18 @@ final class SuggestionBar: UIView {
     /// Dictation, at the left end of the bar.
     private let micButton = UIButton(type: .system)
     private var micWidth: CGFloat { showsMic ? 52 : 0 }
+    /// Recording: the mic becomes a red stop button.
+    var recording = false {
+        didSet {
+            guard recording != oldValue else { return }
+            micButton.setImage(UIImage(systemName: recording ? "stop.fill" : "mic.fill",
+                                       withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)),
+                               for: .normal)
+            micButton.backgroundColor = recording ? .systemRed : KeyColors.mic
+            micButton.accessibilityLabel = recording ? "Stop dictation" : "Dictate"
+        }
+    }
+
     var showsMic = true {
         didSet {
             micButton.isHidden = !showsMic
