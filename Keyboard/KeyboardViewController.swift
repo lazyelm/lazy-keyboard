@@ -61,6 +61,34 @@ final class KeyboardViewController: UIInputViewController {
     private var lexicon: Lexicon?
     private var corrector: Autocorrector?
     private var geometry: KeyGeometry?
+    private var aim = AimModel.load()
+
+    /// Key centres moved to where this person lands, for judging typos.
+    private var aimedGeometry: KeyGeometry? {
+        guard settings.smartTouch, var g = geometry else { return geometry }
+        for (letter, shift) in aim.offsets {
+            guard let b = letter.asciiValue, let c = g.centers[b] else { continue }
+            g.centers[b] = CGPoint(x: c.x + shift.x * g.keyWidth, y: c.y + shift.y * g.keyHeight)
+        }
+        return g
+    }
+
+    /// A word came out as a real word: each tap shows where that letter gets hit.
+    private func learnAim(typed: String, meant: String) {
+        guard settings.smartTouch, let g = geometry, g.keyWidth > 0, g.keyHeight > 0 else { return }
+        let letters = Array(meant.lowercased())
+        guard letters.count > 1, letters.count == typed.count, letters.count == currentTouches.count else { return }
+        var changed = false
+        for (i, letter) in letters.enumerated() {
+            guard let touch = currentTouches[i], let b = letter.asciiValue, let c = g.centers[b] else { continue }
+            if aim.add(letter, dx: Double((touch.x - c.x) / g.keyWidth), dy: Double((touch.y - c.y) / g.keyHeight)) {
+                changed = true
+            }
+        }
+        guard changed else { return }
+        aim.save()
+        keyboardView.resolver.aim = aim.offsets
+    }
     private let workQueue = DispatchQueue(label: "app.lazykeyboard.autocorrect", qos: .userInitiated)
     private lazy var textChecker = UITextChecker()
     private let haptic = UIImpactFeedbackGenerator(style: .light)
@@ -145,7 +173,7 @@ final class KeyboardViewController: UIInputViewController {
         let free = os_proc_available_memory() / 1_048_576
         let up = Int(Date().timeIntervalSince(KeyboardViewController.processStart))
         let text = "[LK \(version) | \(statsLine) | up \(up)s \(free)MB | lexicon \(corrector == nil ? "no" : "yes")]\n"
-            + viewStack() + "\n"
+            + "aim " + aim.summary + "\n" + viewStack() + "\n"
             + KeyboardViewController.events.joined(separator: "\n") + "\n[end]"
         KeyboardViewController.events.removeAll()
         commitWord()
@@ -297,6 +325,7 @@ final class KeyboardViewController: UIInputViewController {
         settings = KeyboardSettings.load()
         debugLabel.isHidden = !settings.touchDebug
         keyboardView.resolver.plain = !settings.smartTouch
+        keyboardView.resolver.aim = settings.smartTouch ? aim.offsets : [:]
         keyboardView.externalTouches = settings.altTouch
         keyboardView.showPopups = settings.keyPopups
         keyboardView.allowAlternates = settings.longPressAccents
@@ -581,10 +610,13 @@ final class KeyboardViewController: UIInputViewController {
         var evaluated = pendingWord == currentWord ? pending : nil
         if evaluated == nil {
             let before = previousWords()
-            evaluated = corrector?.evaluate(typed: currentWord, touches: currentTouches, geometry: geometry,
+            evaluated = corrector?.evaluate(typed: currentWord, touches: currentTouches, geometry: aimedGeometry,
                                             previous: before.previous, twoBack: before.twoBack)
         }
-        guard let result = evaluated, let fix = autocorrectTarget(result, for: currentWord, committing: true) else { return }
+        guard let result = evaluated else { return }
+        let target = autocorrectTarget(result, for: currentWord, committing: true)
+        if target != nil || result.typedIsKnown { learnAim(typed: currentWord, meant: target ?? currentWord) }
+        guard let fix = target else { return }
         let before = textDocumentProxy.documentContextBeforeInput ?? ""
         guard before.hasSuffix(currentWord) else { return }
         for _ in 0..<currentWord.count { textDocumentProxy.deleteBackward() }
@@ -767,7 +799,7 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
         let touches = currentTouches
-        let geo = self.geometry
+        let geo = self.aimedGeometry
         let newest = newestRequest
         let checker = backgroundChecker
         let useSystem = settings.systemSpellCheck

@@ -21,8 +21,11 @@ public struct TouchResolver: Sendable {
     /// Share of the "." key, from its left edge, that types a space.
     public var spaceReach: CGFloat = 0.25
     /// Share of the letter beside delete, from its right edge, that deletes.
-    public var deleteReach: CGFloat = 0.18
-    public var deleteReachUnlikely: CGFloat = 0.4
+    public var deleteReach: CGFloat = 0.1
+    public var deleteReachUnlikely: CGFloat = 0.25
+    /// Where this person really lands on each letter, as a shift of the key's
+    /// centre in fractions of a key. Empty: keys are aimed at their middles.
+    public var aim: [Character: CGPoint] = [:]
 
     /// No adjustments at all: the key under the finger, or the nearest one.
     public var plain = false
@@ -60,8 +63,25 @@ public struct TouchResolver: Sendable {
             if TouchResolver.isLetter(frames[hit].key) { home = hit } else { contested = true }
         }
 
+        // With learned aim, the key whose usual landing spot is closest is home,
+        // even when the touch is just over the line on its neighbour.
+        if !aim.isEmpty, TouchResolver.isLetter(frames[home].key) {
+            var closest = CGFloat.infinity
+            for (i, f) in frames.enumerated() where TouchResolver.isLetter(f.key) {
+                let c = centre(f)
+                let dx = (p.x - c.x) / f.frame.width
+                let dy = (p.y - c.y) / f.frame.height
+                let d = dx * dx + dy * dy
+                if d < closest {
+                    closest = d
+                    home = i
+                }
+            }
+        }
+
         let hf = frames[home].frame
-        if abs(p.x - hf.midX) < coreX * hf.width, abs(p.y - hf.midY) < coreY * hf.height,
+        let hc = centre(frames[home])
+        if abs(p.x - hc.x) < coreX * hf.width, abs(p.y - hc.y) < coreY * hf.height,
            !contested || p.y < hf.midY {
             return home
         }
@@ -72,8 +92,9 @@ public struct TouchResolver: Sendable {
         var bestScore = -CGFloat.infinity
         for (i, f) in frames.enumerated() {
             guard let s = f.key.character else { continue }
-            let dx = (p.x - f.frame.midX) / hf.width
-            let dy = (p.y - f.frame.midY) / hf.height
+            let c = centre(f)
+            let dx = (p.x - c.x) / hf.width
+            let dy = (p.y - c.y) / hf.height
             let d2 = dx * dx + dy * dy
             if d2 > 1.6 { continue }
             var prior = neutral
@@ -111,6 +132,13 @@ public struct TouchResolver: Sendable {
             return p.x > f.frame.maxX - reach * f.frame.width ? hit + 1 : nil
         }
         return nil
+    }
+
+    /// The middle of a key, moved to where this person tends to hit it.
+    private func centre(_ f: KeyFrame) -> CGPoint {
+        guard !aim.isEmpty, let s = f.key.character, s.count == 1,
+              let c = s.lowercased().first, let a = aim[c] else { return f.center }
+        return CGPoint(x: f.frame.midX + a.x * f.frame.width, y: f.frame.midY + a.y * f.frame.height)
     }
 
     private static func isDigit(_ key: Key) -> Bool {

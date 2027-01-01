@@ -239,11 +239,24 @@ final class CoreTests: XCTestCase {
         // Right edge of "m" deletes; how much depends on whether "m" is plausible.
         let m = frames.first { $0.key.character == "m" }!
         let nearEdge = CGPoint(x: m.frame.maxX - 3, y: m.frame.midY)
-        let third = CGPoint(x: m.frame.maxX - 0.3 * m.frame.width, y: m.frame.midY)
+        let third = CGPoint(x: m.frame.maxX - 0.2 * m.frame.width, y: m.frame.midY)
         XCTAssertEqual(kind(nearEdge, ["m": 0.5]), .backspace)
         XCTAssertEqual(kind(third, ["m": 0.5]), .character("m"))
         XCTAssertEqual(kind(third, ["m": 0.001]), .backspace)
         XCTAssertEqual(kind(CGPoint(x: m.frame.midX, y: m.frame.midY), ["m": 0.001]), .character("m"))
+    }
+
+    func testLearnedAimMovesTheKey() {
+        var resolver = TouchResolver()
+        let o = frames.first { $0.key.character == "o" }!
+        let edge = CGPoint(x: o.frame.maxX - 2, y: o.frame.midY)
+        func letter() -> String? {
+            frames[resolver.resolve(point: edge, frames: frames, priors: [:])!].key.character
+        }
+        XCTAssertEqual(letter(), "o")
+        // Someone who always lands left of P means P here.
+        resolver.aim = ["p": CGPoint(x: -0.35, y: 0)]
+        XCTAssertEqual(letter(), "p")
     }
 
     func testSuggestionsIncludeCompletions() {
