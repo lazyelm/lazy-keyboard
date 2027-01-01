@@ -41,9 +41,13 @@ public struct CorrectionResult: Sendable, Equatable {
     public var alternative: String?
     /// True when the dictionary has the word exactly as typed.
     public var typedIsKnown: Bool
+    /// The replacement differs only where a tap landed near the border between
+    /// two keys, or by a doubled letter: very likely what was meant.
+    public var confident: Bool
 
     public init(autocorrect: String? = nil, suggestions: [String] = [], alternative: String? = nil,
-                typedIsKnown: Bool = false) {
+                typedIsKnown: Bool = false, confident: Bool = false) {
+        self.confident = confident
         self.autocorrect = autocorrect
         self.suggestions = suggestions
         self.alternative = alternative
@@ -218,7 +222,8 @@ public final class Autocorrector: @unchecked Sendable {
             autocorrect: autocorrect.map { applyCase(typed, to: $0) },
             suggestions: ordered.prefix(3).map { applyCase(typed, to: $0) },
             alternative: other.map { applyCase(typed, to: string($0.index)) },
-            typedIsKnown: typedIndex != nil
+            typedIsKnown: typedIndex != nil,
+            confident: autocorrect != nil && top.first.map { string($0.index) == autocorrect && $0.cost < 0.5 } ?? false
         )
     }
 

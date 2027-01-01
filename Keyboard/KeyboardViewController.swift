@@ -100,6 +100,9 @@ final class KeyboardViewController: UIInputViewController {
     private var liveLead = ""
     /// The text changed under us (the user typed or moved the cursor): hands off.
     private var liveBroken = false
+    /// The user closed the dictation panel: keep it closed, and drop whatever
+    /// that recording produces, until the app is idle again or the mic is tapped.
+    private var dictationDismissed = false
     /// When this keyboard last changed the text itself.
     private var lastOwnEdit = Date.distantPast
     /// Newest suggestion request, readable from the worker queue so stale
@@ -528,16 +531,13 @@ final class KeyboardViewController: UIInputViewController {
         if let last = lastAutocorrect {
             lastAutocorrect = nil
             let before = textDocumentProxy.documentContextBeforeInput ?? ""
-            if before.hasSuffix(last.replacement + " ") {
-                // Undo the correction and remember the word as intentional.
-                for _ in 0..<(last.replacement.count + 1) { textDocumentProxy.deleteBackward() }
-                textDocumentProxy.insertText(last.original)
-                record("  undo-correction \(last.replacement)>\(last.original)")
-                currentWord = last.original
-                currentTouches = Array(repeating: nil, count: last.original.count)
-                // Left alone for now, but not remembered: a backspace after a
-                // correction is usually the start of retyping, not approval.
-                suppressAutocorrect = true
+            if before.hasSuffix(last.replacement + " "), !last.replacement.contains(" ") {
+                // Only the space goes. The corrected word stays and can be carried on
+                // ("could" + "n't").
+                textDocumentProxy.deleteBackward()
+                record("  ins < (kept \(last.replacement))")
+                currentWord = last.replacement
+                currentTouches = Array(repeating: nil, count: last.replacement.count)
                 afterEdit()
                 return
             }
@@ -603,7 +603,9 @@ final class KeyboardViewController: UIInputViewController {
             // Changing only case or adding an apostrophe ("im" -> "I'm") is always safe;
             // otherwise leave alone words the system dictionary knows (names, slang).
             let plain = fix.lowercased().replacingOccurrences(of: "'", with: "")
-            if plain != lower, word.count > 2, settings.systemSpellCheck, systemKnows(word) { return nil }
+            // ...unless the touches themselves say the other word was meant ("kelt"
+            // with the L tapped on the edge of P is "kept").
+            if plain != lower, word.count > 2, !result.confident, settings.systemSpellCheck, systemKnows(word) { return nil }
             return fix
         }
         // Second opinion from the system spell checker for what our engine let
@@ -835,6 +837,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         becomeActive()
         commitWord()
+        dictationDismissed = false
         if DictationBridge.status.sessionAlive {
             overlay.mode = .starting
             DictationBridge.post(.start)
@@ -868,13 +871,28 @@ final class KeyboardViewController: UIInputViewController {
         // Take back what was typed live.
         if !liveInserted.isEmpty, !liveBroken { replaceLive(with: nil) }
         endLive()
-        if overlay.mode == .listening || overlay.mode == .starting { DictationBridge.post(.cancel) }
+        // Always tell the app, whatever it is doing: recording, transcribing or
+        // showing an error.
+        DictationBridge.post(.cancel)
+        dictationDismissed = true
         overlay.mode = .hidden
     }
 
     private func syncDictation() {
         guard settings.dictation, hasFullAccess, KeyboardViewController.active === self, view.window != nil else { return }
         let status = DictationBridge.status
+        if dictationDismissed {
+            if status.sessionAlive, status.state != .idle {
+                // The app has not caught up yet: ask again and stay closed.
+                DictationBridge.post(.cancel)
+                overlay.mode = .hidden
+                return
+            }
+            dictationDismissed = false
+            _ = DictationBridge.takeResult()
+            overlay.mode = .hidden
+            return
+        }
         if status.sessionAlive {
             switch status.state {
             case .recording:

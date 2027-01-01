@@ -138,10 +138,15 @@ final class SuggestionBar: UIView {
     private var slotItems: [Item?] = [nil, nil, nil]
 
     @objc private func micTapped() {
+        // Lifting the finger after a hold is not a tap.
+        guard Date().timeIntervalSince(lastHold) > 1 else { return }
         delegate?.suggestionBarDidTapMic(self)
     }
 
+    private var lastHold = Date.distantPast
+
     @objc private func micHeld(_ sender: UILongPressGestureRecognizer) {
+        lastHold = Date()
         if sender.state == .began { delegate?.suggestionBarDidHoldMic(self) }
     }
 

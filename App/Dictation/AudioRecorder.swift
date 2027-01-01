@@ -25,6 +25,9 @@ final class AudioRecorder {
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.playAndRecord, mode: .default,
                                 options: [.mixWithOthers, .defaultToSpeaker, .allowBluetooth])
+        // Without this iOS mutes key clicks and haptics everywhere for as long
+        // as the microphone session stays open.
+        try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
         try session.setActive(true)
 
         let input = engine.inputNode

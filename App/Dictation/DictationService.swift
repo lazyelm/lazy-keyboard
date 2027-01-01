@@ -13,6 +13,8 @@ final class DictationService: ObservableObject {
     @Published private(set) var lastError: String?
     /// True when recording was started by the keyboard, so the UI can say "go back".
     @Published var startedFromKeyboard = false
+    /// Goes up on every cancel, so a transcription already running is thrown away.
+    private var cancelCount = 0
 
     private let recorder = AudioRecorder()
     private var heartbeat: Timer?
@@ -100,9 +102,11 @@ final class DictationService: ObservableObject {
         liveTask?.cancel()
         let samples = recorder.endCapture()
         setState(.transcribing)
+        let started = cancelCount
         Task {
             do {
                 let text = try await TranscriptionPipeline.run(samples)
+                guard started == cancelCount else { return }
                 lastTranscript = text
                 // Say so rather than silently inserting nothing.
                 guard !text.isEmpty else {
@@ -112,6 +116,7 @@ final class DictationService: ObservableObject {
                 setState(.idle)
                 DictationBridge.post(.result)
             } catch {
+                guard started == cancelCount else { return }
                 fail(error)
             }
             startedFromKeyboard = false
@@ -121,9 +126,11 @@ final class DictationService: ObservableObject {
     }
 
     func cancel() {
-        guard state == .recording else { return }
+        cancelCount += 1
+        guard state != .idle else { return }
         liveTask?.cancel()
-        _ = recorder.endCapture()
+        if state == .recording { _ = recorder.endCapture() }
+        lastError = nil
         startedFromKeyboard = false
         idleSince = Date()
         setState(.idle)
