@@ -23,6 +23,11 @@ public struct TouchResolver: Sendable {
     /// Share of the letter beside delete, from its right edge, that deletes.
     public var deleteReach: CGFloat = 0.1
     public var deleteReachUnlikely: CGFloat = 0.25
+    /// A letter beside or above delete that is likely to come next takes the near
+    /// part of the delete key: this share of its width, or of its height.
+    public var letterReach: CGFloat = 0.3
+    public var letterReachAbove: CGFloat = 0.25
+    public var letterReachPrior: Double = 0.15
     /// After a finished word, a letter above the space bar that would not carry
     /// the word on is a space-bar miss: below this share of its prior it types a
     /// space, when the touch is lower on the key than `spaceLetterDepth`.
@@ -129,6 +134,24 @@ public struct TouchResolver: Sendable {
     private func favoured(over hit: Int, at p: CGPoint, frames: [KeyFrame],
                           priors: [Character: Double], wordComplete: Bool) -> Int? {
         let f = frames[hit]
+        if f.key.kind == .backspace {
+            // Delete hit by accident while reaching for the letter next to it or
+            // above it, when the word so far is waiting for that letter.
+            func likely(_ i: Int) -> Bool {
+                guard let s = frames[i].key.character, s.count == 1, let c = s.lowercased().first,
+                      c.isLetter else { return false }
+                return (priors[c] ?? 0) >= letterReachPrior
+            }
+            if hit > 0, frames[hit - 1].row == f.row, likely(hit - 1),
+               p.x < f.frame.minX + letterReach * f.frame.width {
+                return hit - 1
+            }
+            if p.y < f.frame.minY + letterReachAbove * f.frame.height,
+               let above = nearest(CGPoint(x: p.x, y: f.frame.minY - 1), frames), above != hit, likely(above) {
+                return above
+            }
+            return nil
+        }
         guard let s = f.key.character, s.count == 1, let c = s.first else { return nil }
         if c == "." || c == ",", hit > 0, frames[hit - 1].row == f.row, frames[hit - 1].key.kind == .space {
             return p.x < f.frame.minX + spaceReach * f.frame.width ? hit - 1 : nil
@@ -136,8 +159,10 @@ public struct TouchResolver: Sendable {
         if c.isLetter, hit + 1 < frames.count, frames[hit + 1].row == f.row,
            frames[hit + 1].key.kind == .backspace {
             // With no word model to go on, the letter keeps nearly all of its key.
-            let unlikely = !priors.isEmpty && (priors[c] ?? 0) < 0.03
-            let reach = unlikely ? deleteReachUnlikely : deleteReach
+            let prior = priors[c] ?? 0
+            let unlikely = !priors.isEmpty && prior < 0.03
+            // A letter the word is waiting for keeps its whole key.
+            let reach = unlikely ? deleteReachUnlikely : (prior >= letterReachPrior ? 0 : deleteReach)
             if p.x > f.frame.maxX - reach * f.frame.width { return hit + 1 }
         }
         if c.isLetter, wordComplete, (priors[s.lowercased().first ?? c] ?? 0) < spaceLetterPrior,

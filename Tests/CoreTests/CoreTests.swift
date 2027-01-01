@@ -240,8 +240,10 @@ final class CoreTests: XCTestCase {
         let m = frames.first { $0.key.character == "m" }!
         let nearEdge = CGPoint(x: m.frame.maxX - 3, y: m.frame.midY)
         let third = CGPoint(x: m.frame.maxX - 0.2 * m.frame.width, y: m.frame.midY)
-        XCTAssertEqual(kind(nearEdge, ["m": 0.5]), .backspace)
-        XCTAssertEqual(kind(third, ["m": 0.5]), .character("m"))
+        XCTAssertEqual(kind(nearEdge, ["m": 0.05]), .backspace)
+        XCTAssertEqual(kind(third, ["m": 0.05]), .character("m"))
+        // A letter the word is waiting for keeps its whole key.
+        XCTAssertEqual(kind(nearEdge, ["m": 0.5]), .character("m"))
         XCTAssertEqual(kind(third, ["m": 0.001]), .backspace)
         XCTAssertEqual(kind(CGPoint(x: m.frame.midX, y: m.frame.midY), ["m": 0.001]), .character("m"))
     }
@@ -261,6 +263,21 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(kind(low, 0.3, done: true), .character("b"))
         XCTAssertEqual(kind(low, 0.001, done: false), .character("b"))
         XCTAssertEqual(kind(high, 0.001, done: true), .character("b"))
+    }
+
+    func testLikelyLetterBesideDeleteIsNotDeleted() {
+        let resolver = TouchResolver()
+        let del = frames.first { $0.key.kind == .backspace }!
+        let nearM = CGPoint(x: del.frame.minX + 0.15 * del.frame.width, y: del.frame.midY)
+        let middle = CGPoint(x: del.frame.midX, y: del.frame.midY)
+        func kind(_ p: CGPoint, _ prior: Double) -> KeyKind {
+            frames[resolver.resolve(point: p, frames: frames, priors: ["m": prior], midWord: true)!].key.kind
+        }
+        // The word is waiting for "m": the near part of delete types it.
+        XCTAssertEqual(kind(nearM, 0.4), .character("m"))
+        // Not when "m" is no more likely than anything else, or on a clear hit.
+        XCTAssertEqual(kind(nearM, 0.02), .backspace)
+        XCTAssertEqual(kind(middle, 0.4), .backspace)
     }
 
     func testLearnedAimMovesTheKey() {

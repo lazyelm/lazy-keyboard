@@ -356,7 +356,9 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         settings = KeyboardSettings.load()
-        debugLabel.isHidden = !settings.touchDebug
+        // The strip over the suggestions is gone; the log is still recorded and
+        // pasted by holding the mic.
+        debugLabel.isHidden = true
         keyboardView.resolver.plain = !settings.smartTouch
         keyboardView.resolver.aim = settings.smartTouch ? aim.offsets : [:]
         keyboardView.externalTouches = settings.altTouch

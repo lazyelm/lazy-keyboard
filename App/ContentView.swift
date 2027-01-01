@@ -139,7 +139,7 @@ struct ContentView: View {
             Picker("One-handed", selection: $keyboard.handedness) {
                 ForEach(Handedness.allCases, id: \.self) { Text($0.displayName).tag($0) }
             }
-            Toggle("Show diagnostics", isOn: $keyboard.touchDebug)
+            Toggle("Record diagnostics", isOn: $keyboard.touchDebug)
             Toggle("Alternate touch capture", isOn: $keyboard.altTouch)
         }
         Section {
