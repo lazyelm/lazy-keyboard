@@ -53,6 +53,26 @@ function Get-DeviceCount {
     }
 }
 
+$altServer = 'C:\Program Files (x86)\AltServer\AltServer.exe'
+
+function Restart-AltServer {
+    # AltServer keeps stale connections after the Apple service restarts under
+    # it, and then the phone reports "AltServer could not be found".
+    $running = Get-Process AltServer -ErrorAction SilentlyContinue
+    if ($running) {
+        try { $running | Stop-Process -Force -ErrorAction Stop } catch { return "AltServer needs admin to close" }
+        Start-Sleep -Seconds 2
+    }
+    if (Test-Path $altServer) { Start-Process $altServer; return "AltServer restarted" }
+    return "AltServer not installed at expected path"
+}
+
+# AltServer has no autostart of its own: make sure it is up (after a reboot, say).
+if (-not (Get-Process AltServer -ErrorAction SilentlyContinue) -and (Test-Path $altServer)) {
+    Start-Process $altServer
+    Add-Content $log "$(Get-Date -Format s)  AltServer was not running, started it"
+}
+
 $count = Get-DeviceCount
 if ($count -gt 0 -and -not $Force) { exit 0 }
 
@@ -68,7 +88,8 @@ try {
     Set-Content $stamp (Get-Date -Format o)
     Start-Sleep -Seconds 8
     $after = Get-DeviceCount
-    Add-Content $log "$(Get-Date -Format s)  saw $count, restarted, now sees $after"
+    $alt = Restart-AltServer
+    Add-Content $log "$(Get-Date -Format s)  saw $count, restarted, now sees $after; $alt"
 } catch {
     Add-Content $log "$(Get-Date -Format s)  saw $count, restart failed: $($_.Exception.Message)"
     exit 1

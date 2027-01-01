@@ -140,6 +140,7 @@ struct ContentView: View {
                 ForEach(Handedness.allCases, id: \.self) { Text($0.displayName).tag($0) }
             }
             Toggle("Show diagnostics", isOn: $keyboard.touchDebug)
+            Toggle("Alternate touch capture", isOn: $keyboard.altTouch)
         }
         Section {
             Button("Turn everything off") { keyboard.setAllProcessing(false) }

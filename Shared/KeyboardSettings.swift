@@ -55,6 +55,8 @@ struct KeyboardSettings: Codable, Equatable {
     var dictation = true
     /// Let likely next letters win touches that land between two keys.
     var smartTouch = true
+    /// Take key presses from a listener on the whole keyboard instead of the key area.
+    var altTouch = false
     /// Shows a running count of touches received and letters typed.
     var touchDebug = false
 
@@ -80,6 +82,7 @@ struct KeyboardSettings: Codable, Equatable {
         spaceCursor = try c.decodeIfPresent(Bool.self, forKey: .spaceCursor) ?? d.spaceCursor
         edgeTouchFix = try c.decodeIfPresent(Bool.self, forKey: .edgeTouchFix) ?? d.edgeTouchFix
         dictation = try c.decodeIfPresent(Bool.self, forKey: .dictation) ?? d.dictation
+        altTouch = try c.decodeIfPresent(Bool.self, forKey: .altTouch) ?? d.altTouch
         smartTouch = try c.decodeIfPresent(Bool.self, forKey: .smartTouch) ?? d.smartTouch
         touchDebug = try c.decodeIfPresent(Bool.self, forKey: .touchDebug) ?? d.touchDebug
     }

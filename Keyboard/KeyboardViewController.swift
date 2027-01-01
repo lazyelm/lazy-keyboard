@@ -1,8 +1,55 @@
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import AudioToolbox
 import os
 
+/// Sees every touch anywhere on the keyboard, whichever view it lands on, and
+/// never claims one: it only listens.
+final class TouchListener: UIGestureRecognizer {
+    var onBegan: ((Set<UITouch>) -> Void)?
+    var onMoved: ((Set<UITouch>) -> Void)?
+    var onEnded: ((Set<UITouch>) -> Void)?
+    var onCancelled: ((Set<UITouch>) -> Void)?
+    private var active = 0
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        active += touches.count
+        onBegan?(touches)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        onMoved?(touches)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        onEnded?(touches)
+        finish(touches.count)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        onCancelled?(touches)
+        finish(touches.count)
+    }
+
+    private func finish(_ count: Int) {
+        active -= count
+        if active <= 0 {
+            active = 0
+            state = .failed
+        }
+    }
+
+    override func reset() {
+        super.reset()
+        active = 0
+    }
+
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+}
+
 final class KeyboardViewController: UIInputViewController {
+    private let listener = TouchListener()
     private var settings = KeyboardSettings.load()
     private let suggestionBar = SuggestionBar()
     private let keyboardView = KeyboardView()
@@ -66,15 +113,17 @@ final class KeyboardViewController: UIInputViewController {
 
     /// Diagnostics: every touch, insert and delete with timing, pasted into the
     /// text field by holding the mic button.
-    private var events: [String] = []
-    private var lastEvent = ProcessInfo.processInfo.systemUptime
+    /// Shared by every instance: iOS makes a new keyboard object whenever the
+    /// text field is refocused, which would otherwise lose the log.
+    private static var events: [String] = []
+    private static var lastEvent = ProcessInfo.processInfo.systemUptime
 
     private func record(_ entry: String) {
         guard settings.touchDebug else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        events.append("\(Int((now - lastEvent) * 1000)) \(entry)")
-        lastEvent = now
-        if events.count > 500 { events.removeFirst(events.count - 500) }
+        KeyboardViewController.events.append("\(Int((now - KeyboardViewController.lastEvent) * 1000)) \(entry)")
+        KeyboardViewController.lastEvent = now
+        if KeyboardViewController.events.count > 500 { KeyboardViewController.events.removeFirst(KeyboardViewController.events.count - 500) }
     }
 
     /// Checks the app really holds the word this keyboard thinks it typed.
@@ -91,8 +140,8 @@ final class KeyboardViewController: UIInputViewController {
         let free = os_proc_available_memory() / 1_048_576
         let up = Int(Date().timeIntervalSince(KeyboardViewController.processStart))
         let text = "[LK \(version) | \(statsLine) | up \(up)s \(free)MB | lexicon \(corrector == nil ? "no" : "yes")]\n"
-            + events.joined(separator: "\n") + "\n[end]"
-        events.removeAll()
+            + KeyboardViewController.events.joined(separator: "\n") + "\n[end]"
+        KeyboardViewController.events.removeAll()
         commitWord()
         textDocumentProxy.insertText("\n" + text + "\n")
         resetWord()
@@ -171,6 +220,33 @@ final class KeyboardViewController: UIInputViewController {
             debugLabel.bottomAnchor.constraint(equalTo: suggestionBar.bottomAnchor, constant: 1),
         ])
         keyboardView.onEvent = { [weak self] entry in self?.record(entry) }
+        listener.cancelsTouchesInView = false
+        listener.delaysTouchesBegan = false
+        listener.delaysTouchesEnded = false
+        listener.onBegan = { [weak self] touches in
+            guard let self else { return }
+            var mine = Set<UITouch>()
+            for touch in touches {
+                let p = touch.location(in: self.keyboardView)
+                let target = touch.view.map { String(describing: type(of: $0)) } ?? "none"
+                self.record("g:\(Int(p.x)),\(Int(p.y)) r\(Int(touch.majorRadius)) ->\(target)")
+                if self.keyboardView.owns(p), !(touch.view is UIControl), self.overlay.isHidden { mine.insert(touch) }
+            }
+            if self.settings.altTouch, !mine.isEmpty { self.keyboardView.handleBegan(mine) }
+        }
+        listener.onMoved = { [weak self] touches in
+            guard let self, self.settings.altTouch else { return }
+            self.keyboardView.handleMoved(touches)
+        }
+        listener.onEnded = { [weak self] touches in
+            guard let self, self.settings.altTouch else { return }
+            self.keyboardView.handleEnded(touches)
+        }
+        listener.onCancelled = { [weak self] touches in
+            guard let self, self.settings.altTouch else { return }
+            self.keyboardView.handleCancelled(touches)
+        }
+        view.addGestureRecognizer(listener)
         keyboardView.onStats = { [weak self] s in
             guard let self, !self.debugLabel.isHidden else { return }
             // "up" restarts from zero if iOS killed and relaunched the keyboard.
@@ -201,6 +277,7 @@ final class KeyboardViewController: UIInputViewController {
         settings = KeyboardSettings.load()
         debugLabel.isHidden = !settings.touchDebug
         keyboardView.resolver.plain = !settings.smartTouch
+        keyboardView.externalTouches = settings.altTouch
         keyboardView.showPopups = settings.keyPopups
         keyboardView.allowAlternates = settings.longPressAccents
         keyboardView.allowCursor = settings.spaceCursor

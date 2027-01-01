@@ -177,6 +177,8 @@ final class KeyboardView: UIView {
     /// A word is in progress, so digits and symbols need a deliberate hit.
     var midWord = false
     var showPopups = true
+    /// Touches are fed in by the controller's catch-all listener instead.
+    var externalTouches = false
     var allowAlternates = true
     var allowCursor = true
 
@@ -223,6 +225,10 @@ final class KeyboardView: UIView {
 
     /// Touches a little above the top row still count as the top row.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        owns(point)
+    }
+
+    func owns(_ point: CGPoint) -> Bool {
         bounds.inset(by: UIEdgeInsets(top: -SuggestionBar.keyOverlap, left: 0, bottom: -4, right: 0)).contains(point)
     }
 
@@ -290,6 +296,10 @@ final class KeyboardView: UIView {
     // MARK: Touches
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if !externalTouches { handleBegan(touches) }
+    }
+
+    func handleBegan(_ touches: Set<UITouch>) {
         for touch in touches {
             // A second finger landing commits the first: fast rollover typing.
             for id in Array(tracks.keys) { commitIfTypable(id) }
@@ -336,6 +346,10 @@ final class KeyboardView: UIView {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if !externalTouches { handleMoved(touches) }
+    }
+
+    func handleMoved(_ touches: Set<UITouch>) {
         for touch in touches {
             let id = ObjectIdentifier(touch)
             guard var track = tracks[id], track.index < frames.count else { continue }
@@ -396,6 +410,10 @@ final class KeyboardView: UIView {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if !externalTouches { handleEnded(touches) }
+    }
+
+    func handleEnded(_ touches: Set<UITouch>) {
         for touch in touches {
             let id = ObjectIdentifier(touch)
             guard let track = tracks[id] else {
@@ -424,6 +442,10 @@ final class KeyboardView: UIView {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if !externalTouches { handleCancelled(touches) }
+    }
+
+    func handleCancelled(_ touches: Set<UITouch>) {
         for touch in touches {
             let id = ObjectIdentifier(touch)
             stats.cancelled += 1
