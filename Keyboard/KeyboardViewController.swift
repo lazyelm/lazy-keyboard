@@ -74,7 +74,8 @@ final class KeyboardViewController: UIInputViewController {
         switch dictMode {
         case .hidden: break
         case .starting: message = "Starting…"
-        case .listening: message = dictNote
+        // Nothing over the suggestions while recording: the red button says it.
+        case .listening: break
         case .transcribing: message = "Transcribing…"
         case .failed(let error): message = error
         }
