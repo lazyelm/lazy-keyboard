@@ -106,6 +106,8 @@ final class KeyboardViewController: UIInputViewController {
     private var generation = 0
     private var suppressAutocorrect = false
     private var lastAutocorrect: (original: String, replacement: String)?
+    /// The last word autocorrect changed, as it was typed, and when.
+    private var recentFix: (typed: String, date: Date)?
     private var systemKnownCache: [String: Bool] = [:]
     /// Words kept exactly as typed. A new key: the old list filled up with typos
     /// that were learned whenever a correction was undone.
@@ -615,6 +617,15 @@ final class KeyboardViewController: UIInputViewController {
         }
         guard let result = evaluated else { return }
         let target = autocorrectTarget(result, for: currentWord, committing: true)
+        // Typed again exactly as before, right after being corrected: it was
+        // meant. Leave it alone, now and from here on.
+        if target != nil, let recent = recentFix, recent.typed == currentWord.lowercased(),
+           Date().timeIntervalSince(recent.date) < 120 {
+            learn(currentWord)
+            record("  kept \(currentWord) (retyped)")
+            recentFix = nil
+            return
+        }
         if target != nil || result.typedIsKnown { learnAim(typed: currentWord, meant: target ?? currentWord) }
         guard let fix = target else { return }
         let before = textDocumentProxy.documentContextBeforeInput ?? ""
@@ -623,6 +634,7 @@ final class KeyboardViewController: UIInputViewController {
         textDocumentProxy.insertText(fix)
         log("[\(currentWord)>\(fix)]")
         lastAutocorrect = (currentWord, fix)
+        recentFix = (currentWord.lowercased(), Date())
     }
 
     private func autocorrectTarget(_ result: CorrectionResult, for word: String, committing: Bool = false) -> String? {
