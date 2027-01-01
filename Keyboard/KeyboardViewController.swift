@@ -79,7 +79,9 @@ final class KeyboardViewController: UIInputViewController {
     private var suppressAutocorrect = false
     private var lastAutocorrect: (original: String, replacement: String)?
     private var systemKnownCache: [String: Bool] = [:]
-    private var learnedWords = Set(UserDefaults.standard.stringArray(forKey: "learnedWords") ?? [])
+    /// Words kept exactly as typed. A new key: the old list filled up with typos
+    /// that were learned whenever a correction was undone.
+    private var learnedWords = Set(UserDefaults.standard.stringArray(forKey: "learnedWords2") ?? [])
 
     // Dictation state
     private var startTimeout: Timer?
@@ -533,8 +535,9 @@ final class KeyboardViewController: UIInputViewController {
                 record("  undo-correction \(last.replacement)>\(last.original)")
                 currentWord = last.original
                 currentTouches = Array(repeating: nil, count: last.original.count)
+                // Left alone for now, but not remembered: a backspace after a
+                // correction is usually the start of retyping, not approval.
                 suppressAutocorrect = true
-                learn(last.original)
                 afterEdit()
                 return
             }
@@ -544,6 +547,8 @@ final class KeyboardViewController: UIInputViewController {
         if !currentWord.isEmpty {
             currentWord.removeLast()
             currentTouches.removeLast()
+            // Deleted the whole word: whatever is typed next is a new word.
+            if currentWord.isEmpty { suppressAutocorrect = false }
         } else {
             syncWordFromContext()
         }
@@ -663,7 +668,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func learn(_ word: String) {
         learnedWords.insert(word.lowercased())
-        UserDefaults.standard.set(Array(learnedWords), forKey: "learnedWords")
+        UserDefaults.standard.set(Array(learnedWords), forKey: "learnedWords2")
     }
 
     private func resetWord() {
