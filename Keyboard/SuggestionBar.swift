@@ -36,6 +36,51 @@ final class SuggestionBar: UIView {
                                for: .normal)
             micButton.backgroundColor = recording ? .systemRed : KeyColors.mic
             micButton.accessibilityLabel = recording ? "Stop dictation" : "Dictate"
+            recording ? startClock() : stopClock()
+            setNeedsLayout()
+        }
+    }
+
+    /// Running time beside the stop button: proof the recording is live.
+    private let clockLabel = UILabel()
+    private var clockTimer: Timer?
+    private var clockStart = Date()
+    private var clockWidth: CGFloat { recording ? 78 : 0 }
+
+    private func startClock() {
+        clockStart = Date()
+        clockLabel.isHidden = false
+        tickClock()
+        clockTimer?.invalidate()
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.tickClock() }
+        // Common modes, so it keeps running while a finger is on the keys.
+        RunLoop.main.add(timer, forMode: .common)
+        clockTimer = timer
+    }
+
+    private func stopClock() {
+        clockTimer?.invalidate()
+        clockTimer = nil
+        clockLabel.isHidden = true
+    }
+
+    private func tickClock() {
+        let t = max(0, Date().timeIntervalSince(clockStart))
+        let hundredths = Int(t * 100)
+        clockLabel.text = String(format: "%d:%02d.%02d", hundredths / 6000, (hundredths / 100) % 60, hundredths % 100)
+    }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil { clockTimer?.invalidate(); clockTimer = nil }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil, recording, clockTimer == nil {
+            let started = clockStart
+            startClock()
+            clockStart = started
         }
     }
 
@@ -83,6 +128,12 @@ final class SuggestionBar: UIView {
         hold.minimumPressDuration = 0.8
         micButton.addGestureRecognizer(hold)
         addSubview(micButton)
+        clockLabel.font = .monospacedDigitSystemFont(ofSize: 16, weight: .semibold)
+        clockLabel.textColor = .systemRed
+        clockLabel.textAlignment = .left
+        clockLabel.isHidden = true
+        clockLabel.isUserInteractionEnabled = false
+        addSubview(clockLabel)
         messageLabel.textAlignment = .center
         messageLabel.font = .systemFont(ofSize: 14)
         messageLabel.textColor = .secondaryLabel
@@ -107,7 +158,9 @@ final class SuggestionBar: UIView {
         let micHeight = bounds.height - SuggestionBar.keyOverlap - 4
         micButton.frame = CGRect(x: 5, y: 4, width: micWidth - 8, height: micHeight)
         micButton.layer.cornerRadius = micHeight / 2
-        let left = micWidth
+        clockLabel.frame = CGRect(x: micWidth + 2, y: 0, width: clockWidth - 4,
+                                  height: bounds.height - SuggestionBar.keyOverlap + 4)
+        let left = micWidth + clockWidth
         let w = (bounds.width - left) / 3
         for (i, button) in buttons.enumerated() {
             button.frame = CGRect(x: left + CGFloat(i) * w + 4, y: 0, width: w - 8, height: bounds.height)
