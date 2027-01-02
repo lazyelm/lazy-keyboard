@@ -12,7 +12,7 @@ import SwiftUI
 /// When either fails the "swipe back" hint on screen is what is left.
 @MainActor
 enum ReturnToHost {
-    static let enabledKey = "autoReturn"
+    nonisolated static let enabledKey = "autoReturn"
 
     static var enabled: Bool {
         UserDefaults.standard.object(forKey: enabledKey) == nil ? true : UserDefaults.standard.bool(forKey: enabledKey)
