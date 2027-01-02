@@ -224,6 +224,28 @@ final class KeyboardViewController: UIInputViewController {
         var session: String?
         var inserted = ""
         var lead = ""
+        /// The text box the recording was started in, and whether the keyboard
+        /// has since turned up in a different one.
+        var document: UUID?
+        var moved = false
+        /// Times in a row the text box was found empty under the live text.
+        var emptyChecks = 0
+    }
+
+    /// Notes which text box a recording belongs to, and spots a move to another.
+    private func trackDocument() {
+        let here = textDocumentProxy.documentIdentifier
+        if !awaitingResult {
+            KeyboardViewController.live.document = here
+            KeyboardViewController.live.moved = false
+            awaitingResult = true
+        } else if !KeyboardViewController.live.moved, KeyboardViewController.live.document != here {
+            // A different chat or field: nothing said so far belongs in it.
+            KeyboardViewController.live.moved = true
+            liveSkipWords = max(liveSkipWords, liveSeenWords)
+            liveInserted = ""
+            record("  dict moved to another text box")
+        }
     }
     private static var live = LiveState()
     private static var lastEvent = ProcessInfo.processInfo.systemUptime
@@ -1071,7 +1093,13 @@ final class KeyboardViewController: UIInputViewController {
             case .recording:
                 startTimeout?.invalidate()
                 dictMode = .listening
-                awaitingResult = true
+                trackDocument()
+                if KeyboardViewController.live.moved {
+                    // The recording belongs to the chat it was started in.
+                    record("  dict ended: keyboard is in another text box")
+                    cancelDictation()
+                    return
+                }
                 let partial = DictationBridge.partial
                 if let partial, !partial.text.isEmpty, partial.session != finishedSession {
                     if liveSession != partial.session {
@@ -1091,7 +1119,8 @@ final class KeyboardViewController: UIInputViewController {
                 return
             case .transcribing:
                 dictMode = .transcribing
-                awaitingResult = true
+                trackDocument()
+                if KeyboardViewController.live.moved { cancelDictation() }
                 return
             case .error:
                 dictMode = .failed(status.error ?? "Dictation failed")
@@ -1105,11 +1134,16 @@ final class KeyboardViewController: UIInputViewController {
         // in the app, or finished while another app was in front) must be fresh,
         // or it is dropped rather than turning up later somewhere else.
         let expected = awaitingResult
+        if expected { trackDocument() }
+        let moved = expected && KeyboardViewController.live.moved
         if dictMode != .starting { awaitingResult = false }
         if let text = DictationBridge.takeResult(maxAge: expected ? 120 : 4), !text.isEmpty {
             dictMode = .hidden
             awaitingResult = false
-            if liveInserted.isEmpty, liveSkipWords == 0 {
+            if moved, liveInserted.isEmpty {
+                // Dictated in another chat or field: not pasted here.
+                record("  dict final dropped (other text box)")
+            } else if liveInserted.isEmpty, liveSkipWords == 0 {
                 record("  dict final pasted whole (\(text.count) chars, no live text)")
                 insertDictation(text)
             } else {
@@ -1135,6 +1169,20 @@ final class KeyboardViewController: UIInputViewController {
     /// what differs from what is already there. nil removes it.
     private func replaceLive(with text: String?, final: Bool = false) {
         let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        // The live text is gone and the box is empty: the message was sent (or
+        // cleared) with the recording still running. That ends the recording;
+        // nothing more is typed from it, here or in the next chat. Seen twice
+        // before acting, in case an app reports an empty box for a moment.
+        if !liveInserted.isEmpty, before.isEmpty, text != nil, !final {
+            KeyboardViewController.live.emptyChecks += 1
+            guard KeyboardViewController.live.emptyChecks >= 2 else { return }
+            KeyboardViewController.live.emptyChecks = 0
+            record("  dict ended: text box emptied while recording")
+            liveInserted = ""
+            cancelDictation()
+            return
+        }
+        KeyboardViewController.live.emptyChecks = 0
         if !liveInserted.isEmpty {
             // Apps only show keyboards the last stretch of text, so compare what we can see.
             // An empty field means the text was sent or cleared.
