@@ -45,10 +45,16 @@ enum SharedStore {
     private static let encoder = JSONEncoder()
     private static let decoder = JSONDecoder()
 
+    /// Proved by writing a file and reading it back. Asking the system whether
+    /// the folder is writable answers "no" for a container that works fine.
     static var isAvailable: Bool {
-        guard let url = AppGroup.containerURL else { return false }
-        return FileManager.default.isWritableFile(atPath: url.path)
+        if works { return true }
+        guard let url = AppGroup.containerURL?.appendingPathComponent("storage-check.txt") else { return false }
+        let mark = Data("ok".utf8)
+        works = (try? mark.write(to: url, options: .atomic)) != nil && (try? Data(contentsOf: url)) == mark
+        return works
     }
+    private static var works = false
 
     static func read<T: Decodable>(_ type: T.Type, from name: String) -> T? {
         guard let url = AppGroup.containerURL?.appendingPathComponent(name),
