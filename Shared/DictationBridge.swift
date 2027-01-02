@@ -14,6 +14,8 @@ struct DictationStatus: Codable {
     var heartbeat: Date = .distantPast
     /// How the live preview is doing, for the diagnostics display.
     var live: String?
+    /// Changes with every recording, so a keyboard can tell its own from another.
+    var recording: String?
 
     var sessionAlive: Bool { abs(Date().timeIntervalSince(heartbeat)) < 3 }
 }

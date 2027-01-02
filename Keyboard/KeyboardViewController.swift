@@ -216,7 +216,13 @@ final class KeyboardViewController: UIInputViewController {
     /// Where the current dictation stands. Shared for the same reason: a new
     /// keyboard object mid-dictation must still know which text it typed live,
     /// or the final pass is pasted as a second copy.
-    private struct LiveState {
+    private struct LiveState: Codable {
+        /// The recording this keyboard asked for and types the words of.
+        var recording: String?
+        /// When the mic key was last tapped to start one.
+        var asked: Date?
+        /// The keyboard went off screen during the recording.
+        var hidden = false
         var skipWords = 0
         var seenWords = 0
         var finished: String?
@@ -235,19 +241,59 @@ final class KeyboardViewController: UIInputViewController {
     /// Notes which text box a recording belongs to, and spots a move to another.
     private func trackDocument() {
         let here = textDocumentProxy.documentIdentifier
-        if !awaitingResult {
-            KeyboardViewController.live.document = here
-            KeyboardViewController.live.moved = false
-            awaitingResult = true
-        } else if !KeyboardViewController.live.moved, KeyboardViewController.live.document != here {
-            // A different chat or field: nothing said so far belongs in it.
-            KeyboardViewController.live.moved = true
-            liveSkipWords = max(liveSkipWords, liveSeenWords)
-            liveInserted = ""
-            record("  dict moved to another text box")
+        guard awaitingResult, !KeyboardViewController.live.moved,
+              KeyboardViewController.live.document != here else { return }
+        // A different chat or field: nothing said so far belongs in it.
+        KeyboardViewController.live.moved = true
+        liveSkipWords = max(liveSkipWords, liveSeenWords)
+        liveInserted = ""
+        record("  dict moved to another text box")
+    }
+
+    /// Whether the recording now running is this keyboard's to type: the one it
+    /// has been typing, or the one that started right after its mic key was
+    /// tapped. Any other (started from the app, or left running from a chat
+    /// that has gone) is never typed anywhere.
+    private func claimRecording(_ status: DictationStatus) -> Bool {
+        guard let id = status.recording else { return false }
+        if KeyboardViewController.live.recording == id { return true }
+        guard let asked = KeyboardViewController.live.asked, Date().timeIntervalSince(asked) < 180 else {
+            return false
+        }
+        endLive()
+        KeyboardViewController.live.recording = id
+        KeyboardViewController.live.asked = nil
+        KeyboardViewController.live.document = textDocumentProxy.documentIdentifier
+        KeyboardViewController.live.moved = false
+        KeyboardViewController.live.hidden = false
+        awaitingResult = true
+        record("  dict recording claimed")
+        return true
+    }
+
+    /// The text typed live is still right before the cursor.
+    private func liveTextIntact() -> Bool {
+        let shown = KeyboardViewController.plainQuotes(textDocumentProxy.documentContextBeforeInput ?? "")
+        let typed = KeyboardViewController.plainQuotes(liveInserted)
+        return !shown.isEmpty && (shown.count >= typed.count ? shown.hasSuffix(typed) : typed.hasSuffix(shown))
+    }
+
+    /// Kept in the shared container as well as in memory: iOS often restarts
+    /// the keyboard when the app behind it changes screens, and a fresh one must
+    /// not take a running recording for its own.
+    private static let liveFile = "dictation-keyboard.json"
+    private static var live: LiveState = SharedStore.read(LiveState.self, from: liveFile) ?? LiveState() {
+        didSet {
+            guard !liveSavePending else { return }
+            liveSavePending = true
+            DispatchQueue.main.async { saveLive() }
         }
     }
-    private static var live = LiveState()
+    private static var liveSavePending = false
+    private static func saveLive() {
+        liveSavePending = false
+        SharedStore.write(live, to: liveFile)
+    }
     private static var lastEvent = ProcessInfo.processInfo.systemUptime
 
     private func record(_ entry: String) {
@@ -519,6 +565,10 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillDisappear(animated)
         pollTimer?.invalidate()
         pollTimer = nil
+        if awaitingResult {
+            KeyboardViewController.live.hidden = true
+            KeyboardViewController.saveLive()
+        }
     }
 
     override func viewWillLayoutSubviews() {
@@ -1031,6 +1081,8 @@ final class KeyboardViewController: UIInputViewController {
         becomeActive()
         commitWord()
         dictationDismissed = false
+        KeyboardViewController.live.asked = Date()
+        KeyboardViewController.saveLive()
         if DictationBridge.status.sessionAlive {
             dictMode = .starting
             DictationBridge.post(.start)
@@ -1056,7 +1108,6 @@ final class KeyboardViewController: UIInputViewController {
 
     private func stopDictation() {
         dictMode = .transcribing
-        awaitingResult = true
         DictationBridge.post(.stop)
     }
 
@@ -1068,6 +1119,8 @@ final class KeyboardViewController: UIInputViewController {
         // Always tell the app, whatever it is doing: recording, transcribing or
         // showing an error.
         DictationBridge.post(.cancel)
+        KeyboardViewController.live.recording = nil
+        KeyboardViewController.live.asked = nil
         awaitingResult = false
         dictationDismissed = true
         dictMode = .hidden
@@ -1093,12 +1146,26 @@ final class KeyboardViewController: UIInputViewController {
             case .recording:
                 startTimeout?.invalidate()
                 dictMode = .listening
+                // Not this keyboard's recording: the stop button shows, so it can
+                // be ended, but none of it is typed.
+                guard claimRecording(status) else { return }
                 trackDocument()
                 if KeyboardViewController.live.moved {
                     // The recording belongs to the chat it was started in.
                     record("  dict ended: keyboard is in another text box")
                     cancelDictation()
                     return
+                }
+                if KeyboardViewController.live.hidden {
+                    KeyboardViewController.live.hidden = false
+                    // Back after being off screen, and the words typed so far are
+                    // gone: the message was sent or this is another chat.
+                    if !liveInserted.isEmpty, !liveTextIntact() {
+                        record("  dict ended: live text gone after the keyboard came back")
+                        liveInserted = ""
+                        cancelDictation()
+                        return
+                    }
                 }
                 let partial = DictationBridge.partial
                 if let partial, !partial.text.isEmpty, partial.session != finishedSession {
@@ -1119,8 +1186,10 @@ final class KeyboardViewController: UIInputViewController {
                 return
             case .transcribing:
                 dictMode = .transcribing
-                trackDocument()
-                if KeyboardViewController.live.moved { cancelDictation() }
+                if claimRecording(status) {
+                    trackDocument()
+                    if KeyboardViewController.live.moved { cancelDictation() }
+                }
                 return
             case .error:
                 dictMode = .failed(status.error ?? "Dictation failed")
@@ -1130,14 +1199,13 @@ final class KeyboardViewController: UIInputViewController {
             }
         }
         if dictMode != .starting { dictMode = .hidden }
-        // Only a recording this keyboard watched gets pasted. Anything else (made
-        // in the app, or finished while another app was in front) must be fresh,
-        // or it is dropped rather than turning up later somewhere else.
+        // Only a recording this keyboard owns gets pasted. Anything else is used
+        // up and dropped rather than turning up somewhere it was not spoken.
         let expected = awaitingResult
         if expected { trackDocument() }
         let moved = expected && KeyboardViewController.live.moved
         if dictMode != .starting { awaitingResult = false }
-        if let text = DictationBridge.takeResult(maxAge: expected ? 120 : 4), !text.isEmpty {
+        if let text = DictationBridge.takeResult(maxAge: expected ? 120 : 0), !text.isEmpty {
             dictMode = .hidden
             awaitingResult = false
             if moved, liveInserted.isEmpty {

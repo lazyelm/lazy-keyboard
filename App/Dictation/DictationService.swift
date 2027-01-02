@@ -19,6 +19,7 @@ final class DictationService: ObservableObject {
     private let recorder = AudioRecorder()
     private var heartbeat: Timer?
     private var micWasRunning = false
+    private var recordingID: String?
     private var idleSince = Date()
     private var observers: [NSObjectProtocol] = []
     private var liveTask: Task<Void, Never>?
@@ -91,6 +92,7 @@ final class DictationService: ObservableObject {
             try await openSession()
             recorder.beginCapture()
             lastError = nil
+            recordingID = UUID().uuidString
             // Clear the last recording's live text before the keyboard looks.
             DictationBridge.publish(partial: "", session: UUID().uuidString)
             setState(.recording)
@@ -273,7 +275,7 @@ final class DictationService: ObservableObject {
     private func publishStatus(alive: Bool) {
         DictationBridge.status = DictationStatus(
             state: state, error: lastError, heartbeat: alive ? Date() : .distantPast,
-            live: state == .recording ? liveNote : nil)
+            live: state == .recording ? liveNote : nil, recording: recordingID)
     }
 
     private func fail(_ error: Error) {
