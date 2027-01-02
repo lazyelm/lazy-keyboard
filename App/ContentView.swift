@@ -55,6 +55,7 @@ struct ContentView: View {
                         Text("5 minutes").tag(5.0)
                         Text("Only while dictating").tag(0.0)
                     }
+                    LifeLogRow(log: LifeLog.shared)
                 } header: {
                     Text("Background session")
                 } footer: {

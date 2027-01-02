@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct LazyKeyboardApp: App {
     @StateObject private var dictation = DictationService.shared
+    @StateObject private var life = LifeLog.shared
 
     var body: some Scene {
         WindowGroup {

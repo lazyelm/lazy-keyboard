@@ -18,6 +18,7 @@ final class DictationService: ObservableObject {
 
     private let recorder = AudioRecorder()
     private var heartbeat: Timer?
+    private var micWasRunning = false
     private var idleSince = Date()
     private var observers: [NSObjectProtocol] = []
     private var liveTask: Task<Void, Never>?
@@ -123,7 +124,7 @@ final class DictationService: ObservableObject {
             }
             startedFromKeyboard = false
             idleSince = Date()
-            if Prefs.keepAlive == 0 { endSession() }
+            if Prefs.keepAlive == 0 { endSession("set to only while dictating") }
         }
     }
 
@@ -213,11 +214,13 @@ final class DictationService: ObservableObject {
         return best
     }
 
-    func endSession() {
+    func endSession(_ why: String = "closed in the app") {
         heartbeat?.invalidate()
         heartbeat = nil
         recorder.stop()
         sessionActive = false
+        LifeLog.shared.session = false
+        LifeLog.shared.add("Mic session ended: \(why)")
         if state != .transcribing { state = .idle }
         publishStatus(alive: false)
         DictationBridge.post(.stateChanged)
@@ -232,6 +235,9 @@ final class DictationService: ObservableObject {
         }
         try recorder.start()
         sessionActive = true
+        micWasRunning = true
+        LifeLog.shared.session = true
+        LifeLog.shared.add("Mic session opened")
         idleSince = Date()
         heartbeat?.invalidate()
         heartbeat = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -243,16 +249,23 @@ final class DictationService: ObservableObject {
         guard sessionActive else { return }
         let limit = Prefs.keepAlive
         if limit >= 0, state == .idle, Date().timeIntervalSince(idleSince) > limit * 60 {
-            endSession()
+            endSession("keep-ready time ran out")
             return
         }
         // Retries every second until iOS gives the microphone back.
         recoverMicrophone()
+        let running = recorder.engineRunning
+        if running != micWasRunning {
+            micWasRunning = running
+            LifeLog.shared.add(running ? "Microphone running again" : "Microphone stopped while the session is open",
+                               alert: !running)
+        }
         publishStatus(alive: recorder.engineRunning)
     }
 
     private func setState(_ new: DictationState) {
         state = new
+        LifeLog.shared.dictation = new.rawValue
         publishStatus(alive: sessionActive)
         DictationBridge.post(.stateChanged)
     }
