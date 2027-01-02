@@ -16,6 +16,7 @@ struct ContentView: View {
     @AppStorage(Prefs.cleanupChatModel) private var cleanupChatModel = Prefs.defaultChatModel
     @AppStorage(Prefs.keepAliveMinutes) private var keepAlive = -1.0
     @AppStorage(Prefs.livePreview) private var livePreview = true
+    @AppStorage(ReturnToHost.enabledKey) private var autoReturn = true
 
     var body: some View {
         NavigationStack {
@@ -55,6 +56,7 @@ struct ContentView: View {
                         Text("5 minutes").tag(5.0)
                         Text("Only while dictating").tag(0.0)
                     }
+                    Toggle("Go back to the app I was typing in", isOn: $autoReturn)
                     LifeLogRow(log: LifeLog.shared)
                 } header: {
                     Text("Background session")

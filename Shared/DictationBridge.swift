@@ -34,6 +34,16 @@ struct DictationPartial: Codable {
     var date: Date
 }
 
+/// Which app the keyboard was in when it had to open this one, so the app can
+/// send the user back there. Either part may be missing: iOS does not always
+/// let a keyboard see its host.
+struct HostInfo: Codable {
+    static let file = "dictation-host.json"
+    var bundle: String?
+    var pid: Int?
+    var date: Date
+}
+
 enum DictationBridge {
     enum Note: String, CaseIterable {
         case start, stop, cancel, stateChanged, result, partial

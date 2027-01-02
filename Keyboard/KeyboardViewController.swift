@@ -1098,8 +1098,22 @@ final class KeyboardViewController: UIInputViewController {
 
     /// The microphone lives in the app; opening it starts recording, then the
     /// user swipes back and finishes from the keyboard.
+    /// A value iOS keeps on the keyboard's hidden parent. Checked to exist
+    /// first: asking for a missing one would crash the keyboard.
+    private func hostValue(_ key: String) -> Any? {
+        guard let parent,
+              parent.responds(to: NSSelectorFromString(key)) || class_getInstanceVariable(type(of: parent), key) != nil
+        else { return nil }
+        return parent.value(forKey: key)
+    }
+
     private func launchApp() {
         dictMode = .hidden
+        // Tell the app where to send the user back to, as far as iOS lets on.
+        let bundle = hostValue("_hostBundleID") as? String
+        let pid = (hostValue("_hostProcessIdentifier") as? NSNumber)?.intValue
+        SharedStore.write(HostInfo(bundle: bundle, pid: pid, date: Date()), to: HostInfo.file)
+        record("  host \(bundle ?? "unknown") pid \(pid.map(String.init) ?? "unknown")")
         guard let url = URL(string: "lazykeyboard://dictate") else { return }
         if !openContainerApp(url) {
             flash("Open the Lazy Keyboard app once to start dictation")

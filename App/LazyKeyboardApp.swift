@@ -14,6 +14,7 @@ struct LazyKeyboardApp: App {
                     guard url.scheme == "lazykeyboard", url.host == "dictate" else { return }
                     dictation.startedFromKeyboard = true
                     Task { await dictation.startRecording() }
+                    Task { await ReturnToHost.run(dictation) }
                 }
         }
     }
